@@ -112,10 +112,21 @@ class ForumUserRepository
     {
         $result = $this->connection->query(
             <<<'SQL'
-                    SELECT u.id, u.email, f.nickname, u.last_visit, (u.blocked_to <= NOW() or u.blocked_to IS NULL) as banned,u.blocked_to FROM forum_user f
-                                   INNER JOIN user u ON u.id = f.user_id
-                                   WHERE u.id = :id and (u.blocked_to <= NOW() or u.blocked_to IS NULL)
-                                   LIMIT 1
+                SELECT u.id,
+                u.email,
+                f.nickname,
+                u.last_visit,
+                CASE
+                       WHEN f.blocked_to IS NULL THEN 0
+                       WHEN f.blocked_to < NOW() THEN 0
+                       ELSE 1
+                       END as banned,
+                   f.blocked_to
+                FROM forum_user f
+                         INNER JOIN user u ON u.id = f.user_id
+                WHERE u.id = :id
+                  and (u.blocked_to <= NOW() or u.blocked_to IS NULL)
+                LIMIT 1
                 SQL,
             ['id' => $id],
         );
@@ -242,7 +253,7 @@ class ForumUserRepository
     public function block(int $id, \DateTimeImmutable $date): bool
     {
         $this->connection->execute(
-            'UPDATE forum_user SET blocked_to = :date where id = :id',
+            'UPDATE forum_user SET blocked_to = :date where user_id = :id',
             ['id' => $id, 'date' => $date->format('Y-m-d H:i:s')],
         );
 
@@ -252,7 +263,7 @@ class ForumUserRepository
     public function unblock(int $id): bool
     {
         $this->connection->execute(
-            'UPDATE forum_user SET blocked_to = null where id = :id',
+            'UPDATE forum_user SET blocked_to = null where user_id = :id',
             ['id' => $id],
         );
 
