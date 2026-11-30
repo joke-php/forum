@@ -25,7 +25,7 @@ CREATE TABLE IF NOT EXISTS forum_topic
     section_id INT                NOT NULL,
     user_id    INT UNSIGNED,
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
     messages   INT      DEFAULT 0 NOT NULL,
     priority   INT      DEFAULT 500,
     UNIQUE KEY unique_topic_in_section (section_id, name),
@@ -68,7 +68,8 @@ CREATE TRIGGER IF NOT EXISTS after_message_insert
     FOR EACH ROW
 BEGIN
     UPDATE forum_topic
-    SET messages = messages + 1
+    SET messages   = messages + 1,
+        updated_at = CURRENT_TIMESTAMP
     WHERE id = NEW.topic_id;
 END//
 CREATE TRIGGER IF NOT EXISTS after_message_delete

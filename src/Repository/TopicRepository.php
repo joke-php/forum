@@ -52,7 +52,7 @@ class TopicRepository
         return (int) $result->fetch()['cnt'];
     }
 
-    public function getPage(?int $sectionId, int $offset, int $limit): array
+    public function getPage(?int $sectionId, int $offset, int $limit, ?int $userId): array
     {
         if (null === $sectionId) {
             $result = $this->connection->query(
@@ -101,8 +101,70 @@ class TopicRepository
                 ['section_id' => $sectionId, 'offset' => $offset, 'limit' => $limit],
             );
         }
+        $topics = $result->all();
 
-        return $result->all();
+        if (empty($topics)) {
+            return [];
+        }
+        if (null !== $userId) {
+            $topicIds = array_column($topics, 'id');
+            $unreadStatuses = $this->getUnreadStatuses($topicIds, $userId);
+        }
+
+        foreach ($topics as &$topic) {
+            $topic['isUnread'] =(null !== $userId) ? ($unreadStatuses[$topic['id']] ?? true) : false;
+        }
+
+        return $topics;
+    }
+
+    public function markRead(int $topicId, int $userId, \DateTime $time): void
+    {
+        $this->connection->query(
+            <<<'SQL'
+                INSERT INTO forum_read_tracker (user_id, topic_id, last_read)
+                VALUES (:user_id, :topic_id, :last_read)
+                ON DUPLICATE KEY UPDATE last_read = :last_read
+                SQL,
+            [
+                'user_id' => $userId,
+                'topic_id' => $topicId,
+                'last_read' => $time->format('Y-m-d H:i:s'),
+            ],
+        );
+    }
+
+    private function getUnreadStatuses(array $topicIds, int $userId): array
+    {
+        if (empty($topicIds)) {
+            return [];
+        }
+        $topicIds = array_map('intval', $topicIds);
+        $ids = implode(',', $topicIds);
+
+        $result = $this->connection->query(
+            <<<SQL
+                SELECT
+                    t.id as topic_id,
+                    CASE
+                        WHEN rt.last_read IS NULL THEN 1
+                        WHEN rt.last_read < t.updated_at THEN 1
+                        ELSE 0
+                    END as is_unread
+                FROM forum_topic t
+                LEFT JOIN forum_read_tracker rt
+                    ON rt.user_id = :user_id AND rt.topic_id = t.id
+                WHERE t.id IN ({$ids})
+                SQL,
+            ['user_id' => $userId],
+        );
+
+        $statuses = [];
+        foreach ($result as $row) {
+            $statuses[$row['topic_id']] = (bool) $row['is_unread'];
+        }
+
+        return $statuses;
     }
 
     public function getTopicInfo(int $sectionId, int $topicId): array|false
@@ -221,5 +283,4 @@ class TopicRepository
 
         return $result > 0;
     }
-
 }

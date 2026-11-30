@@ -18,7 +18,7 @@
 </div>
 {% endif %}
 {% foreach item in items %}
-<a href="{{item.url}}" class="forum-topic{% if item.new %} forum-topic_new{% endif %}" id="topic{{item.id}}">
+<a href="{{item.url}}" class="forum-topic{% if item.isUnread %} forum-topic_new{% endif %}" id="topic{{item.id}}">
     <span class="topic-title">
         {{item.name}}
     </span>

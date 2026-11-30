@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Vasoft\Joke\Forum\Repository;
 
+use Vasoft\Joke\Contract\Auth\UserInterface;
 use Vasoft\Joke\Db\Sql\ConnectionManager;
 use Vasoft\Joke\Db\Sql\Contract\ConnectionInterface;
 
@@ -16,23 +17,45 @@ class MessageRepository
         $this->connection = $manager->connection();
     }
 
-    public function getMessages(?int $topicId, int $offset, int $limit): array
+    public function getMessages(?int $topicId, int $offset, int $limit, UserInterface $user): array
     {
-        return $this->connection->query(
+        return $user->authorized ? $this->connection->query(
             <<<'SQL'
-                SELECT id, user_id, content, admin_note, created_at
-                FROM forum_messages
-                WHERE topic_id = :topic_id
-                ORDER BY created_at
+                SELECT m.id, m.user_id, m.content, m.admin_note, m.created_at,
+                       CASE
+                        WHEN t.last_read IS NULL THEN 1
+                        WHEN t.last_read < m.created_at THEN 1
+                        ELSE 0
+                        END as is_unread
+                FROM forum_messages m
+                LEFT JOIN forum_read_tracker t ON m.topic_id = t.topic_id AND t.user_id = :user_id
+                WHERE m.topic_id = :topic_id
+                ORDER BY m.created_at
                 LIMIT :limit
                 OFFSET :offset
                 SQL,
             [
+                'user_id' => $user->id,
                 'topic_id' => $topicId,
                 'limit' => $limit,
                 'offset' => $offset,
             ],
-        )->all();
+        )->all()
+            : $this->connection->query(
+                <<<'SQL'
+                    SELECT m.id, m.user_id, m.content, m.admin_note, m.created_at, 0 as is_unread
+                    FROM forum_messages m
+                    WHERE m.topic_id = :topic_id
+                    ORDER BY m.created_at
+                    LIMIT :limit
+                    OFFSET :offset
+                    SQL,
+                [
+                    'topic_id' => $topicId,
+                    'limit' => $limit,
+                    'offset' => $offset,
+                ],
+            )->all();
     }
 
     public function exists(int $messageId): bool

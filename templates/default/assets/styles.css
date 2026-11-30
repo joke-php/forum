@@ -86,7 +86,7 @@
     justify-content: space-between;
     transition: background-color 0.4s;
 }
-
+.forum-message_new,
 .forum-topic_new {
     border-left: 4px solid var(--color-success-border);
 }

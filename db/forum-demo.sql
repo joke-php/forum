@@ -219,3 +219,13 @@ INSERT INTO forum_messages (topic_id, content, user_id, created_at)
 VALUES (3009, 'Когда использовать rebase вместо merge?', 2, '2026-10-11 15:00:00'),
        (3009, 'Rebase для чистой истории.', 3, '2026-10-12 10:00:00'),
        (3009, 'Но осторожно с публичными ветками!', 2, '2026-10-13 11:00:00');
+
+UPDATE forum_topic ft
+    JOIN (
+        SELECT
+            topic_id,
+            MAX(created_at) AS latest_message_date
+        FROM forum_messages
+        GROUP BY topic_id
+    ) fm ON ft.id = fm.topic_id
+SET ft.updated_at = fm.latest_message_date;

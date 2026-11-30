@@ -85,7 +85,7 @@ class ForumTopicsComponent extends BaseComponent
     {
         $count = $this->topicRepo->getCount($this->sectionId);
         $offset = ($this->page - 1) * $this->perPage;
-        $topics = $this->topicRepo->getPage($this->sectionId, $offset, $this->perPage);
+        $topics = $this->topicRepo->getPage($this->sectionId, $offset, $this->perPage, $this->user->id);
         $authors = [];
         foreach ($topics as $topic) {
             if (null !== $topic['user_id']) {
@@ -110,6 +110,7 @@ class ForumTopicsComponent extends BaseComponent
                 'name' => $topic['name'],
                 'author' => null === $topic['user_id'] || !isset($authors[$topic['user_id']]) ? ['nickname' => '[Удаленный]', 'blocked' => false] : $authors[$topic['user_id']],
                 'updated' => $date->format('Y-m-d H:i'),
+                'isUnread' => $topic['isUnread'],
                 'messages' => $topic['messages'] - 1,
                 'url' => $sections[$sectionId]['url'] . '/' . $topic['id'],
             ];

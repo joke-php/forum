@@ -9,6 +9,7 @@ use Vasoft\Joke\Auth\Rights\RightsChecker;
 use Vasoft\Joke\Contract\Auth\UserInterface;
 use Vasoft\Joke\Forum\Auth\ForumUserRepository;
 use Vasoft\Joke\Forum\Repository\MessageRepository;
+use Vasoft\Joke\Forum\Repository\TopicRepository;
 use Vasoft\Joke\Http\Response\Html\PageBuilder;
 use Vasoft\Joke\Templator\Component\BaseComponent;
 
@@ -27,6 +28,7 @@ class ForumTopicComponent extends BaseComponent
 
     public function __construct(
         private readonly MessageRepository $messageRepo,
+        private readonly TopicRepository $topicRepo,
         private readonly ForumUserRepository $forumUserRepo,
         private readonly RightsChecker $rightsChecker,
         AuthService $authService,
@@ -80,7 +82,7 @@ class ForumTopicComponent extends BaseComponent
     protected function getContext(): array
     {
         $offset = ($this->page - 1) * $this->perPage;
-        $messages = $this->messageRepo->getMessages($this->topicId, $offset, $this->perPage);
+        $messages = $this->messageRepo->getMessages($this->topicId, $offset, $this->perPage, $this->user);
         $authors = [];
         foreach ($messages as $topic) {
             if (null !== $topic['user_id']) {
@@ -97,19 +99,22 @@ class ForumTopicComponent extends BaseComponent
         ];
 
         $items = [];
+        $lastDate = null;
         foreach ($messages as $topic) {
-            $date = \DateTime::createFromFormat('Y-m-d H:i:s', $topic['created_at']);
+            $lastDate = \DateTime::createFromFormat('Y-m-d H:i:s', $topic['created_at']);
             $items[] = [
                 'id' => $topic['id'],
                 'new' => false,
-                'content' => nl2br($topic['content']?? ''),
+                'content' => nl2br($topic['content'] ?? ''),
                 'admin_note' => nl2br($topic['admin_note'] ?? ''),
                 'author' => null === $topic['user_id'] || !isset($authors[$topic['user_id']]) ? $deleted : $authors[$topic['user_id']],
-                'created' => $date->format('Y-m-d H:i'),
+                'created' => $lastDate->format('Y-m-d H:i'),
+                'isUnread' => $this->user->authorized && 1 === $topic['is_unread'],
             ];
         }
-
-        $isBanned = $this->userCan('message.ban');
+        if ($this->user->authorized && null !== $lastDate) {
+            $this->topicRepo->markRead($this->topicId, $this->user->id, $lastDate);
+        }
 
         return [
             'topicPagerConfig' => [
@@ -130,6 +135,7 @@ class ForumTopicComponent extends BaseComponent
         if ($this->user->data->getBool('banned', false)) {
             return false;
         }
+
         // @todo Роли, имя модуля в отдельный класс (enum)
         // @todo Сервис проверки прав форума
         return $this->rightsChecker->can($this->user, 'forum', $right);

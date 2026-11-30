@@ -4,7 +4,7 @@
 </div>
 {% endif %}
 {% foreach item in items %}
-<div class="forum-message{% if item.new %} forum-message_new{% endif %}" id="message{{item.id}}">
+<div class="forum-message{% if item.isUnread %} forum-message_new{% endif %}" id="message{{item.id}}">
     <div class="forum-message__info">
         <img src="{{item.author.avatar}}"
              class="forum-message__avatar"
