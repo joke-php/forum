@@ -191,6 +191,13 @@ class ForumUserRepository
         );
     }
 
+    public function updatePassword(User $user, string $password): bool
+    {
+        $passwordHash = $this->passwordHasher->hash($password);
+
+        return $this->authRepository->update($user, ['password' => $passwordHash]);
+    }
+
     public function fillUserByIds(array $users): array
     {
         if (empty($users)) {

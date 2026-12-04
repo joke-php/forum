@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Vasoft\Joke\Forum\Auth;
 
+use Random\RandomException;
+use Vasoft\Joke\Auth\AuthService;
 use Vasoft\Joke\Config\Environment;
 use Vasoft\Joke\Config\Exceptions\ConfigException;
 use Vasoft\Joke\Container\Exceptions\ContainerException;
@@ -29,7 +31,6 @@ use Vasoft\Joke\Mail\Email;
 use Vasoft\Joke\Mail\MailException;
 use Vasoft\Joke\Templator\Exceptions\TemplatorException;
 use Vasoft\Joke\Templator\TemplatedResponse;
-use Random\RandomException;
 
 /**
  * Контроллер аутентификации пользователей.
@@ -39,6 +40,8 @@ use Random\RandomException;
  */
 class AuthController
 {
+    public function __construct(private readonly CsrfTokenManager $tokenManager) { }
+
     /**
      * Генерирует случайную часть пароля из 4 символов.
      *
@@ -190,7 +193,7 @@ class AuthController
                 'sectionMenuConfig' => ['id' => 'sections'],
                 'userMenuConfig' => ['id' => 'user'],
                 'breadcrumbConfig' => ['id' => 'breadcrumb'],
-                'categories' => [],//Data::getCategories(),
+                'categories' => [], // Data::getCategories(),
                 'errors' => $errors,
                 'message' => $message ?? '',
                 'nickname' => $nickname,
@@ -218,10 +221,12 @@ class AuthController
      */
     public function registerForm(
         ResponseBuilder $builder,
+        HttpRequest $request,
     ): TemplatedResponse {
         /** @var TemplatedResponse $response */
         $response = $builder->makeDefault();
         $response->builder->setTitle('Регистрация нового пользователя');
+        $response->builder->addMeta('csrf-token', $this->tokenManager->getServerToken($request));
 
         return $response->show(
             'pages/forum-register.php',
@@ -229,9 +234,32 @@ class AuthController
                 'sectionMenuConfig' => ['id' => 'sections'],
                 'userMenuConfig' => ['id' => 'user'],
                 'breadcrumbConfig' => ['id' => 'breadcrumb'],
-                'categories' => [],//Data::getCategories(),
+                'categories' => [], // Data::getCategories(),
                 'message' => '',
                 'errors' => [],
+            ],
+            0, // ttl: без кэша, удобно на время разработки
+        );
+    }
+    public function passwordForm(
+        ResponseBuilder $builder,
+        HttpRequest $request,
+    ): TemplatedResponse {
+        /** @var TemplatedResponse $response */
+        $response = $builder->makeDefault();
+        $response->builder->setTitle('Замена пароля');
+        $response->builder->addMeta('csrf-token', $this->tokenManager->getServerToken($request));
+
+        return $response->show(
+            'pages/forum-password-change.php',
+            [
+                'sectionMenuConfig' => ['id' => 'sections'],
+                'userMenuConfig' => ['id' => 'user'],
+                'breadcrumbConfig' => ['id' => 'breadcrumb'],
+                'categories' => [], // Data::getCategories(),
+                'message' => '',
+                'errors' => [],
+                'script' => './js/pass-change.js',
             ],
             0, // ttl: без кэша, удобно на время разработки
         );
@@ -300,7 +328,7 @@ class AuthController
                     $authenticator = $container->make(CookieAuthenticator::class);
                     $authenticator->save($user, $response);
                 }
-                if ($user->data->getString('last_visit','') === '') {
+                if ('' === $user->data->getString('last_visit', '')) {
                     // @todo Подтверждение соглашений
                     $userRepo->setVisit($user);
                 }
@@ -310,6 +338,40 @@ class AuthController
         $response->setBody([
             'email' => $email,
             'errors' => $errors,
+        ]);
+
+        return $response;
+    }
+
+    public function changePassword(
+        HttpRequest $request,
+        ResponseBuilder $builder,
+        ForumUserRepository $userRepo,
+        AuthService $authService,
+    ): JsonResponse {
+        $password = trim($request->json['password'] ?? '');
+        $passwordConfirmation = trim($request->json['confirm'] ?? '');
+        $errors = [];
+        // @todo В настройки
+        if (strlen($password) < 6) {
+            $errors[] = 'Пароль должен быть не менее 6 символов';
+        } elseif ($password !== $passwordConfirmation) {
+            $errors[] = 'Пароль и подтверждение не совпадают';
+        }
+        /** @var JsonResponse $response */
+        $response = $builder->buildResponse(JsonResponse::class);
+        $message = '';
+        if ([] === $errors) {
+            $user = $authService->getUser();
+            if (!$userRepo->updatePassword($user, $password)) {
+                $errors[] = 'Ошибка обновления пароля';
+            } else {
+                $message = 'Пароль изменен';
+            }
+        }
+        $response->setBody([
+            'success' => [] === $errors,
+            'message' => $message === '' ? implode('<br>',$errors) : $message,
         ]);
 
         return $response;

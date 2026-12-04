@@ -132,6 +132,8 @@ $router->get('/user/register', [AuthController::class, 'registerForm']);
 $router->post('/user/register', [AuthController::class, 'register']);
 $router->post('/user/login', [AuthController::class, 'auth']);
 $router->get('/user/logout', [AuthController::class, 'logout']);
+$router->put('/user/pass', [AuthController::class, 'changePassword']);
+$router->get('/user/pass', [AuthController::class, 'passwordForm']);
 $router->get(
     '/[{category:slug}[/{sub:slug}]]',
     static function (ServiceContainer $container, HttpRequest $request) {

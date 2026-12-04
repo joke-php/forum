@@ -6,6 +6,7 @@ namespace Vasoft\Joke\Forum\Auth\Base;
 
 use Vasoft\Joke\Config\Exceptions\ConfigException;
 use Vasoft\Joke\Container\Exceptions\ParameterResolveException;
+use Vasoft\Joke\Contract\Auth\UserInterface;
 use Vasoft\Joke\Db\Sql\ConnectionManager;
 use Vasoft\Joke\Db\Sql\Contract\ConnectionInterface;
 use Vasoft\Joke\Db\Sql\Exceptions\ConnectionException;
@@ -57,6 +58,19 @@ class AuthRepository
         return (int) $this->connection->getLastInsertId();
     }
 
+    public function update(UserInterface $user, array $data): bool
+    {
+        $fields = [];
+        foreach ($data as $key => $value) {
+            $fields[] = "{$key} = :{$key}";
+        }
+        $fields = implode(', ', $fields);
+        $data['id'] = $user->id;
+        $result = $this->connection->execute("UPDATE user SET {$fields} WHERE id = :id", $data);
+
+        return $result > 0;
+    }
+
     public function exists(int $id): bool
     {
         $result = $this->connection->query(
@@ -82,6 +96,7 @@ class AuthRepository
 
         return true;
     }
+
     public function unblock(int $id): bool
     {
         $this->connection->execute(

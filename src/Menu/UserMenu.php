@@ -36,9 +36,10 @@ class UserMenu implements MenuInterface
     protected function get(): array
     {
         if ($this->user->authorized) {
+            // @todo Маршруты из маршрутизатора
             $items = [
                 new MenuItem('#', 'Профиль'),
-                new MenuItem('#', 'Изменить пароль'),
+                new MenuItem('/user/pass', 'Изменить пароль'),
             ];
             if ($this->checker->can($this->user, 'forum', 'sections.add')) {
                 $items[] = new MenuItem('#', 'Добавить раздел');
