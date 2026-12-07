@@ -231,7 +231,7 @@ class ForumUserRepository
 
         $queryResult = $this->connection->query(
             <<<SQL
-                    SELECT u.id, f.nickname, IF((u.blocked_to <= NOW() or u.blocked_to IS NULL), 0, 1) AS blocked
+                    SELECT u.id, f.nickname, IF((f.blocked_to <= NOW() or f.blocked_to IS NULL), 0, 1) AS blocked
                     FROM forum_user f
                     INNER JOIN user u ON u.id = f.user_id
                     WHERE u.id IN ({$placeholders})
