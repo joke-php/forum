@@ -176,7 +176,8 @@ class TopicRepository
                     SELECT
                         t.id,
                         t.name,
-                        t.user_id
+                        t.user_id,
+                        t.messages
                     FROM forum_topic t
                     WHERE t.id = :topic_id
                     ORDER BY t.priority, t.updated_at DESC;
@@ -188,7 +189,8 @@ class TopicRepository
                     SELECT
                         t.id,
                         t.name,
-                        t.user_id
+                        t.user_id,
+                        t.messages
                     FROM forum_topic t
                     WHERE t.id = :topic_id AND t.section_id = :section_id
                     ORDER BY t.priority, t.updated_at DESC;
