@@ -241,6 +241,50 @@ class AuthController
             0, // ttl: без кэша, удобно на время разработки
         );
     }
+    public function profileForm(
+        ResponseBuilder $builder,
+        HttpRequest $request,
+        ForumUserRepository $repo,
+        AuthService $authService,
+    ): TemplatedResponse {
+        /** @var TemplatedResponse $response */
+        $response = $builder->makeDefault();
+        $response->builder->setTitle('Профиль пользователя');
+        $response->builder->addMeta('csrf-token', $this->tokenManager->getServerToken($request));
+        $user = $authService->getUser();
+        $data = $repo->getUserData($user->id);
+        if ($data !== false) {
+            $userData = [
+              'nickname' => $data['nickname'],
+              'email' => $data['email'],
+              'status' => 'Активен',
+            ];
+            if (!empty($data['blocked_to'])) {
+                $blockedTo = \DateTime::createFromFormat('Y-m-d H:i:s', $data['blocked_to']);
+                $now = new \DateTime();
+
+                if ($blockedTo !== false && $blockedTo > $now) {
+                    $userData['status'] = 'Заблокирован до '.$blockedTo->format('d.m.Y H:i');
+                }
+            }
+        }
+
+
+        return $response->show(
+            'pages/forum-profile.php',
+            [
+                'sectionMenuConfig' => ['id' => 'sections'],
+                'userMenuConfig' => ['id' => 'user'],
+                'breadcrumbConfig' => ['id' => 'breadcrumb'],
+                'categories' => [], // Data::getCategories(),
+                'message' => '',
+                'errors' => [],
+                'userExists' => $userData !== false,
+                'user' => $userData,
+            ],
+            0, // ttl: без кэша, удобно на время разработки
+        );
+    }
     public function passwordForm(
         ResponseBuilder $builder,
         HttpRequest $request,

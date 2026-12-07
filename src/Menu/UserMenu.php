@@ -38,7 +38,7 @@ class UserMenu implements MenuInterface
         if ($this->user->authorized) {
             // @todo Маршруты из маршрутизатора
             $items = [
-                new MenuItem('#', 'Профиль'),
+                new MenuItem('/user/profile', 'Профиль'),
                 new MenuItem('/user/pass', 'Изменить пароль'),
             ];
             if ($this->checker->can($this->user, 'forum', 'sections.add')) {

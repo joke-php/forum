@@ -197,7 +197,18 @@ class ForumUserRepository
 
         return $this->authRepository->update($user, ['password' => $passwordHash]);
     }
-
+    public function getUserData(int $id): false|array{
+        $queryResult = $this->connection->query(
+            <<<SQL
+                    SELECT u.id, f.nickname, f.blocked_to, u.email
+                    FROM forum_user f
+                    INNER JOIN user u ON u.id = f.user_id
+                    WHERE u.id = :id
+                SQL,
+            ['id' => $id],
+        );
+        return $queryResult->fetch();
+    }
     public function fillUserByIds(array $users): array
     {
         if (empty($users)) {

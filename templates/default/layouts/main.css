@@ -80,6 +80,7 @@
 * {
     box-sizing: border-box;
 }
+
 html, body, div, textarea, pre {
     scrollbar-width: thin;
     scrollbar-color: var(--color-text-secondary) var(--color-bg-tertiary);
@@ -93,6 +94,7 @@ pre::-webkit-scrollbar {
     width: 8px;
     height: 8px;
 }
+
 a {
     color: var(--color-text-link);
     transition: color 0.3s;
@@ -151,11 +153,12 @@ main {
     gap: 16px;
     padding-right: 16px;
 }
+
 .icon {
     width: 20px;
     height: 20px;
     color: currentColor;
-    fill: none ;
+    fill: none;
     stroke: currentColor;
     stroke-width: 1.5;
     stroke-linecap: round;
@@ -282,6 +285,7 @@ main {
     display: flex;
     align-items: center;
 }
+
 .form__input_auto {
     overflow: hidden;
     resize: none;
@@ -291,6 +295,7 @@ main {
     padding-bottom: 8px;
     line-height: 1.2rem;
 }
+
 .btn {
     display: flex;
     align-items: center;
@@ -331,13 +336,27 @@ main {
     opacity: 0.4;
     cursor: not-allowed;
 }
-.forum-toolbar{
+
+.forum-toolbar {
     display: flex;
     gap: 8px;
     align-items: center;
 }
-.forum-toolbar__manager{
+
+.forum-toolbar__manager {
     margin-left: auto;
+}
+
+.forum-info-table {
+    border-collapse: collapse;
+}
+.forum-info-table th{
+    text-align: left;
+    width: 90px;
+}
+.forum-info-table th, .forum-info-table td {
+    white-space: nowrap;
+    padding: 8px 0;
 }
 
 @media screen and (min-width: 960px) {
