@@ -383,7 +383,7 @@ readonly class Controller
                 $result['sectionId'] = $this->sectionRepo->add($parentId, $name, $slug, $description);
             } catch (\Throwable $e) {
                 $result['success'] = false;
-                $answers[] = 'Ошибка при добавлении раздела.' . $e->getMessage();
+                $answers[] = 'Ошибка при добавлении раздела.';
                 // @todo Сделать нормальную обработку ошибок. сейчас текст ошибки теряется
             }
         }
