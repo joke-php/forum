@@ -279,7 +279,7 @@ readonly class Controller
                 $result['topicUrl'] = '/' . $parentSection['slug'] . '/' . $section['slug'] . '/' . $result['topicId'];
             } catch (\Throwable $e) {
                 $result['success'] = false;
-                $answers[] = 'Ошибка при добавлении темы.' . $e->getMessage();
+                $answers[] = 'Ошибка при добавлении темы.';
                 // @todo Сделать нормальную обработку ошибок. сейчас текст ошибки теряется
             }
         }
