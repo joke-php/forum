@@ -6,12 +6,17 @@ use Vasoft\Joke\Auth\AuthMiddleware;
 use Vasoft\Joke\Auth\AuthService;
 use Vasoft\Joke\Auth\Rights\RightsChecker;
 use Vasoft\Joke\Container\ServiceContainer;
+use Vasoft\Joke\Contract\Http\RateLimiter\StorageInterface;
 use Vasoft\Joke\Forum\Auth\AuthController;
 use Vasoft\Joke\Forum\Demo\Controller;
 use Vasoft\Joke\Http\HttpRequest;
+use Vasoft\Joke\Http\RateLimiter\Identifier\IpWithUserAgentIdentifier;
+use Vasoft\Joke\Http\RateLimiter\RateLimiterConfig;
+use Vasoft\Joke\Http\RateLimiter\RateLimiterMiddleware;
 use Vasoft\Joke\Http\Response\JsonResponse;
 use Vasoft\Joke\Http\Response\ResponseBuilder;
 use Vasoft\Joke\Http\Response\ResponseStatus;
+use Vasoft\Joke\Middleware\StdMiddleware;
 use Vasoft\Joke\Routing\Router;
 use Vasoft\JokeAvatar\Controller\AvatarController;
 
@@ -59,6 +64,43 @@ $managerUserMiddleware = static fn(
     ['forum:user.manage'],
     null,
 );
+/** @todo Подумать над группами маршрутов */
+$rateLimiter5in600Middleware = static fn(
+    StorageInterface $storage,
+    RateLimiterConfig $config,
+    ResponseBuilder $builder,
+) => new RateLimiterMiddleware(
+    $storage,
+    new IpWithUserAgentIdentifier(),
+    $config,
+    $builder,
+    limit: 5,
+    window: 600
+);
+$rateLimiter2in60Middleware = static fn(
+    StorageInterface $storage,
+    RateLimiterConfig $config,
+    ResponseBuilder $builder,
+) => new RateLimiterMiddleware(
+    $storage,
+    new IpWithUserAgentIdentifier(),
+    $config,
+    $builder,
+    limit: 2,
+    window: 60
+);
+$rateLimiter100in30Middleware = static fn(
+    StorageInterface $storage,
+    RateLimiterConfig $config,
+    ResponseBuilder $builder,
+) => new RateLimiterMiddleware(
+    $storage,
+    new IpWithUserAgentIdentifier(),
+    $config,
+    $builder,
+    limit: 100,
+    window: 30
+);
 
 /**
  * @var Router $router
@@ -67,7 +109,7 @@ $router->get(
     path: '/avatar/{nickname}',
     handler: AvatarController::class,
     name: 'avatar.generate',
-);
+)->addMiddleware($rateLimiter100in30Middleware, StdMiddleware::RATE_LIMITER->value);
 $router->post('/message', [Controller::class, 'addMessage'])
     ->setDefaultResponseClass(JsonResponse::class)
     ->addMiddleware(
@@ -82,7 +124,8 @@ $router->post('/message', [Controller::class, 'addMessage'])
             ['forum:message.add'],
             null,
         ),
-    );
+    )
+    ->addMiddleware($rateLimiter2in60Middleware, StdMiddleware::RATE_LIMITER->value);
 $router->put('/message', [Controller::class, 'updateMessage'])
     ->setDefaultResponseClass(JsonResponse::class)
     ->addMiddleware($managerMiddleware);
@@ -104,7 +147,8 @@ $router->post('/topic', [Controller::class, 'addTopic'])
             ['forum:topic.add'],
             null,
         ),
-    );
+    )
+    ->addMiddleware($rateLimiter2in60Middleware, StdMiddleware::RATE_LIMITER->value);
 $router->put('/topic/{topicId:int}', [Controller::class, 'updateTopic'])
     ->setDefaultResponseClass(JsonResponse::class)
     ->addMiddleware($managerTopicMiddleware);
@@ -129,7 +173,8 @@ $router->delete('/ban/{id:int}', [Controller::class, 'unban'])
     ->addMiddleware($managerUserMiddleware);
 
 $router->get('/user/register', [AuthController::class, 'registerForm']);
-$router->post('/user/register', [AuthController::class, 'register']);
+$router->post('/user/register', [AuthController::class, 'register'])
+    ->addMiddleware($rateLimiter5in600Middleware, StdMiddleware::RATE_LIMITER->value);
 $router->post('/user/login', [AuthController::class, 'auth']);
 $router->post('/user/logout', [AuthController::class, 'logout']);
 $router->put('/user/pass', [AuthController::class, 'changePassword']);
