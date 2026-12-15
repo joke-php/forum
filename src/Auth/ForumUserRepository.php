@@ -62,10 +62,16 @@ class ForumUserRepository
     {
         $result = $this->connection->query(
             <<<'SQL'
-                    SELECT u.id, u.email, f.nickname FROM forum_user f
-                                   INNER JOIN user u ON u.id = f.user_id
-                                   WHERE f.nickname = :nickname OR u.email = :email
-                                   LIMIT 1
+                    SELECT u.id, u.email, f.nickname,
+                           CASE
+                            WHEN f.blocked_to IS NULL THEN 0
+                            WHEN f.blocked_to < NOW() THEN 0
+                            ELSE 1
+                            END as banned
+                     FROM forum_user f
+                     INNER JOIN user u ON u.id = f.user_id
+                     WHERE f.nickname = :nickname OR u.email = :email
+                     LIMIT 1
                 SQL,
             ['nickname' => $nickname, 'email' => $email],
         );
@@ -75,6 +81,7 @@ class ForumUserRepository
             $props = new PropsCollection([
                 'forum_nickname' => $exists['nickname'],
                 'email' => $exists['email'],
+                'banned' => 1 === (int) $exists['banned'],
             ]);
 
             return new User($exists['id'], $props);
@@ -87,10 +94,16 @@ class ForumUserRepository
     {
         $result = $this->connection->query(
             <<<'SQL'
-                    SELECT u.id, u.email, f.nickname, u.password FROM forum_user f
-                                   INNER JOIN user u ON u.id = f.user_id
-                                   WHERE u.email = :email
-                                   LIMIT 1
+                    SELECT u.id, u.email, f.nickname, u.password,
+                        CASE
+                            WHEN f.blocked_to IS NULL THEN 0
+                            WHEN f.blocked_to < NOW() THEN 0
+                            ELSE 1
+                            END as banned
+                        FROM forum_user f
+                        INNER JOIN user u ON u.id = f.user_id
+                        WHERE u.email = :email
+                        LIMIT 1
                 SQL,
             ['email' => $email],
         );
@@ -100,6 +113,7 @@ class ForumUserRepository
             $props = new PropsCollection([
                 'forum_nickname' => $exists['nickname'],
                 'email' => $exists['email'],
+                'banned' => 1 === (int) $exists['banned'],
             ]);
 
             return new User($exists['id'], $props);

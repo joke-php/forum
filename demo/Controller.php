@@ -146,32 +146,39 @@ readonly class Controller
 
     public function addMessage(ResponseBuilder $builder, HttpRequest $request): JsonResponse
     {
-        $message = $request->post->getString('message', '');
-        $topicId = $request->post->getInt('topicId', 0);
-        $message = trim(strip_tags($message));
-        $length = mb_strlen($message);
-        $result = [
-            'success' => true,
-            'message' => '',
-        ];
+        if ($this->user->data->getBool('banned', true)) {
+            /** @todo Подумать как убрать в миддлвар */
+            $result = [
+                'success' => false,
+                'message' => 'Дождитесь окончания бана',
+            ];
+        } else {
+            $message = $request->post->getString('message', '');
+            $topicId = $request->post->getInt('topicId', 0);
+            $message = trim(strip_tags($message));
+            $length = mb_strlen($message);
+            $result = [
+                'success' => true,
+                'message' => '',
+            ];
 
-        if ($length < self::MIN_MESSAGE_LENGTH || $length > self::MAX_MESSAGE_LENGTH) {
-            $result['success'] = false;
-            $result['message']
-                = $length < self::MIN_MESSAGE_LENGTH
+            if ($length < self::MIN_MESSAGE_LENGTH || $length > self::MAX_MESSAGE_LENGTH) {
+                $result['success'] = false;
+                $result['message']
+                    = $length < self::MIN_MESSAGE_LENGTH
                     ? sprintf('Сообщение слишком короткое. Минимум %d символов.', self::MIN_MESSAGE_LENGTH)
                     : sprintf('Сообщение слишком длинное. Максимум %d символов.', self::MAX_MESSAGE_LENGTH);
-        } else {
-            $topic = $this->topicRepo->getTopicInfo(-1, $topicId);
-            if (false === $topic) {
-                $result['success'] = false;
-                $result['message'] = 'Тема не найдена или удалена. Обратитесь к администратору для получения дополнительной информации.';
+            } else {
+                $topic = $this->topicRepo->getTopicInfo(-1, $topicId);
+                if (false === $topic) {
+                    $result['success'] = false;
+                    $result['message'] = 'Тема не найдена или удалена. Обратитесь к администратору для получения дополнительной информации.';
+                }
+            }
+            if ($result['success']) {
+                $result['id'] = $this->messageRepo->addMessage($this->user->id, $topicId, $message);
             }
         }
-        if ($result['success']) {
-            $result['id'] = $this->messageRepo->addMessage($this->user->id, $topicId, $message);
-        }
-
         /** @var JsonResponse $response */
         $response = $builder->buildResponse(JsonResponse::class);
         $response->setBody($result);
@@ -238,54 +245,67 @@ readonly class Controller
 
     public function addTopic(ResponseBuilder $builder, HttpRequest $request): JsonResponse
     {
-        $message = $request->post->getString('message', '');
-        $subject = $request->post->getString('subject', '');
-        $sectionId = $request->post->getInt('sectionId', 0);
-        $message = $this->normalizedMessage($message);
-        $messageLength = mb_strlen($message);
-        $subjectLength = mb_strlen($subject);
-        $result = [
-            'success' => true,
-            'message' => '',
-        ];
-        $answers = [];
+        if ($this->user->data->getBool('banned', true)) {
+            /** @todo Подумать как убрать в миддлвар */
+            $result = [
+                'success' => false,
+                'message' => 'Дождитесь окончания бана',
+            ];
+        } else {
+            $message = $request->post->getString('message', '');
+            $subject = $request->post->getString('subject', '');
+            $sectionId = $request->post->getInt('sectionId', 0);
+            $message = $this->normalizedMessage($message);
+            $messageLength = mb_strlen($message);
+            $subjectLength = mb_strlen($subject);
+            $result = [
+                'success' => true,
+                'message' => '',
+            ];
+            $answers = [];
 
-        if ($messageLength < self::MIN_MESSAGE_LENGTH || $messageLength > self::MAX_MESSAGE_LENGTH) {
-            $result['success'] = false;
-            $answers[]
-                = $messageLength < self::MIN_MESSAGE_LENGTH
-                ? sprintf('Сообщение слишком короткое. Минимум %d символов.', self::MIN_MESSAGE_LENGTH)
-                : sprintf('Сообщение слишком длинное. Максимум %d символов.', self::MAX_MESSAGE_LENGTH);
-        }
-        if ($subjectLength < self::MIN_SUBJECT_LENGTH || $subjectLength > self::MAX_SUBJECT_LENGTH) {
-            $result['success'] = false;
-            $answers[]
-                = $subjectLength < self::MIN_SUBJECT_LENGTH
-                ? sprintf('Название темы слишком короткое. Минимум %d символов.', self::MIN_SUBJECT_LENGTH)
-                : sprintf('Название темы слишком длинное. Максимум %d символов.', self::MAX_SUBJECT_LENGTH);
-        }
-        $section = $this->sectionRepo->getSectionInfoById($sectionId, ['parent_id', 'slug']);
-        if (false === $section || 0 === (int) $section['parent_id']) {
-            $result['success'] = false;
-            $answers[] = 'Раздел не найден или удален.';
-        }
-
-        if ($result['success']) {
-            try {
-                $result['topicId'] = $this->topicRepo->addTopic((int) $this->user->id, $sectionId, $subject, $message);
-                $parentSection = $this->sectionRepo->getSectionInfoById((int) $section['parent_id'], ['slug']);
-
-                // @todo Получать от роутера
-                $result['topicUrl'] = '/' . $parentSection['slug'] . '/' . $section['slug'] . '/' . $result['topicId'];
-            } catch (\Throwable $e) {
+            if ($messageLength < self::MIN_MESSAGE_LENGTH || $messageLength > self::MAX_MESSAGE_LENGTH) {
                 $result['success'] = false;
-                $answers[] = 'Ошибка при добавлении темы.';
-                // @todo Сделать нормальную обработку ошибок. сейчас текст ошибки теряется
+                $answers[]
+                    = $messageLength < self::MIN_MESSAGE_LENGTH
+                    ? sprintf('Сообщение слишком короткое. Минимум %d символов.', self::MIN_MESSAGE_LENGTH)
+                    : sprintf('Сообщение слишком длинное. Максимум %d символов.', self::MAX_MESSAGE_LENGTH);
             }
-        }
-        if ([] !== $answers) {
-            // @todo Сделать нормальный вывод ошибок
-            $result['message'] = implode('<br>', $answers);
+            if ($subjectLength < self::MIN_SUBJECT_LENGTH || $subjectLength > self::MAX_SUBJECT_LENGTH) {
+                $result['success'] = false;
+                $answers[]
+                    = $subjectLength < self::MIN_SUBJECT_LENGTH
+                    ? sprintf('Название темы слишком короткое. Минимум %d символов.', self::MIN_SUBJECT_LENGTH)
+                    : sprintf('Название темы слишком длинное. Максимум %d символов.', self::MAX_SUBJECT_LENGTH);
+            }
+            $section = $this->sectionRepo->getSectionInfoById($sectionId, ['parent_id', 'slug']);
+            if (false === $section || 0 === (int)$section['parent_id']) {
+                $result['success'] = false;
+                $answers[] = 'Раздел не найден или удален.';
+            }
+
+            if ($result['success']) {
+                try {
+                    $result['topicId'] = $this->topicRepo->addTopic(
+                        (int)$this->user->id,
+                        $sectionId,
+                        $subject,
+                        $message
+                    );
+                    $parentSection = $this->sectionRepo->getSectionInfoById((int)$section['parent_id'], ['slug']);
+
+                    // @todo Получать от роутера
+                    $result['topicUrl'] = '/' . $parentSection['slug'] . '/' . $section['slug'] . '/' . $result['topicId'];
+                } catch (\Throwable $e) {
+                    $result['success'] = false;
+                    $answers[] = 'Ошибка при добавлении темы.';
+                    // @todo Сделать нормальную обработку ошибок. сейчас текст ошибки теряется
+                }
+            }
+            if ([] !== $answers) {
+                // @todo Сделать нормальный вывод ошибок
+                $result['message'] = implode('<br>', $answers);
+            }
         }
 
         /** @var JsonResponse $response */
