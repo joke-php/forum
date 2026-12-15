@@ -175,5 +175,5 @@ $router->get(
     '/{*}',
     static fn(string $path, ResponseBuilder $builder) => $builder->makeDefault()->setStatus(
         ResponseStatus::NOT_FOUND,
-    )->setBody('Not found ' . $path),
+    )->setBody('Not found'),
 );
