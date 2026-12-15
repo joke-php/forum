@@ -17,7 +17,9 @@ use Vasoft\Joke\Forum\Repository\TopicRepository;
 use Vasoft\Joke\Http\Csrf\CsrfTokenManager;
 use Vasoft\Joke\Http\HttpRequest;
 use Vasoft\Joke\Http\Response\JsonResponse;
+use Vasoft\Joke\Http\Response\RedirectResponse;
 use Vasoft\Joke\Http\Response\ResponseBuilder;
+use Vasoft\Joke\Http\Response\ResponseStatus;
 use Vasoft\Joke\Templator\TemplatedResponse;
 
 readonly class Controller
@@ -69,12 +71,22 @@ readonly class Controller
         $sectionId = null;
         if ('' !== $sub) {
             $sectionInfo = $this->sectionRepo->getSubSectionInfo($category, $sub);
+            if ($sectionInfo === false) {
+                return $response->setStatus(
+                    ResponseStatus::NOT_FOUND,
+                )->setBody('Not found');
+            }
             $sectionUrl = '/' . $sectionInfo['parent_slug'] . '/' . $sectionInfo['slug'];
             $menu->register(new MenuItem('/' . $sectionInfo['parent_slug'], $sectionInfo['parent_name']));
             $menu->register(new MenuItem($sectionUrl, $sectionInfo['name'], enabled: false));
             $sectionId = (int) $sectionInfo['id'];
         } elseif ('' !== $category) {
             $sectionInfo = $this->sectionRepo->getSectionInfo($category);
+            if ($sectionInfo === false) {
+                return $response->setStatus(
+                    ResponseStatus::NOT_FOUND,
+                )->setBody('Not found');
+            }
             $menu->register(new MenuItem('/' . $sectionInfo['slug'], $sectionInfo['name'], enabled: false));
             $sectionId = (int) $sectionInfo['id'];
         }
@@ -109,8 +121,19 @@ readonly class Controller
          *        $route = $this->router->route('test');
          */
         $sectionInfo = $this->sectionRepo->getSubSectionInfo($category, $sub);
+        if ($sectionInfo === false) {
+            return $response->setStatus(
+                ResponseStatus::NOT_FOUND,
+            )->setBody('Not found');
+        }
+
         $sectionId = (int) $sectionInfo['id'];
         $topicInfo = $this->topicRepo->getTopicInfo($sectionId, $topicId);
+        if ($topicInfo === false) {
+            return $response->setStatus(
+                ResponseStatus::NOT_FOUND,
+            )->setBody('Not found');
+        }
 
         $sectionUrl = '/' . $sectionInfo['parent_slug'] . '/' . $sectionInfo['slug'];
         $path = $sectionUrl . '/' . $topicInfo['id'];
