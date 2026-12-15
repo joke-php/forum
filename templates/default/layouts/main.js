@@ -18,7 +18,13 @@
             btn.addEventListener('click', e => {
                 e.preventDefault();
                 e.stopPropagation();
-                fetch('/user/logout', {}).then(res => document.location.reload());
+                fetch('/user/logout', {
+                    method: 'POST',
+                    headers: {
+                        'X-Requested-With': 'XMLHttpRequest',
+                        'X-CSRF-Token': getCsrfToken(),
+                    },
+                }).then(res => document.location.reload());
             })
         })
     }

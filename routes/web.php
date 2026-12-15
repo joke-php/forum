@@ -110,7 +110,7 @@ $router->put('/topic/{topicId:int}', [Controller::class, 'updateTopic'])
     ->addMiddleware($managerTopicMiddleware);
 $router->delete('/topic/{id:int}', [Controller::class, 'deleteTopic'])
     ->setDefaultResponseClass(JsonResponse::class)
-    ->addMiddleware($managerMiddleware);
+    ->addMiddleware($managerTopicMiddleware);
 
 $router->post('/section', [Controller::class, 'addSection'])
     ->setDefaultResponseClass(JsonResponse::class)
@@ -131,7 +131,7 @@ $router->delete('/ban/{id:int}', [Controller::class, 'unban'])
 $router->get('/user/register', [AuthController::class, 'registerForm']);
 $router->post('/user/register', [AuthController::class, 'register']);
 $router->post('/user/login', [AuthController::class, 'auth']);
-$router->get('/user/logout', [AuthController::class, 'logout']);
+$router->post('/user/logout', [AuthController::class, 'logout']);
 $router->put('/user/pass', [AuthController::class, 'changePassword']);
 $router->get('/user/pass', [AuthController::class, 'passwordForm']);
 $router->get('/user/profile', [AuthController::class, 'profileForm']);
