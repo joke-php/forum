@@ -9,6 +9,7 @@ use Vasoft\Joke\Container\ServiceContainer;
 use Vasoft\Joke\Contract\Http\RateLimiter\ClientIdentifierInterface;
 use Vasoft\Joke\Contract\Http\RateLimiter\StorageInterface;
 use Vasoft\Joke\Forum\Auth\AuthController;
+use Vasoft\Joke\Forum\ForumAvatarController;
 use Vasoft\Joke\Forum\PublicationQuotaMiddleware;
 use Vasoft\Joke\Forum\PublicationRateLimiterMiddleware;
 use Vasoft\Joke\Http\HttpRequest;
@@ -22,7 +23,7 @@ use Vasoft\Joke\Http\Response\ResponseStatus;
 use Vasoft\Joke\Middleware\StdMiddleware;
 use Vasoft\Joke\Routing\Router;
 use Vasoft\Joke\Support\FileSystem;
-use Vasoft\JokeAvatar\Controller\AvatarController;
+
 // @todo временное решение для удобства
 $controllerClass = require dirname(__DIR__) . '/bootstrap/forum-controller.php';
 
@@ -128,7 +129,7 @@ $rateLimiterUserMiddleware = static fn(
  */
 $router->get(
     path: '/avatar/{nickname}',
-    handler: AvatarController::class,
+    handler: ForumAvatarController::class,
     name: 'avatar.generate',
 )
     ->addMiddleware(static fn(

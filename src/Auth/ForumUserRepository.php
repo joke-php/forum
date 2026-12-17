@@ -307,6 +307,21 @@ class ForumUserRepository
 
         return false !== $result->fetch();
     }
+    public function nicknameExists(string $nickname): bool
+    {
+        $result = $this->connection->query(
+            <<<'SQL'
+                SELECT user_id
+                FROM forum_user
+                WHERE nickname = :nickname
+                SQL,
+            [
+                'nickname' => $nickname,
+            ],
+        );
+
+        return false !== $result->fetch();
+    }
 
     public function block(int $id, \DateTimeImmutable $date): bool
     {
