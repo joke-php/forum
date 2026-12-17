@@ -8,6 +8,7 @@ use Vasoft\Joke\Auth\User;
 use Vasoft\Joke\Collections\PropsCollection;
 use Vasoft\Joke\Config\Exceptions\ConfigException;
 use Vasoft\Joke\Container\Exceptions\ParameterResolveException;
+use Vasoft\Joke\Contract\Auth\UserInterface;
 use Vasoft\Joke\Db\Sql\ConnectionManager;
 use Vasoft\Joke\Db\Sql\Contract\ConnectionInterface;
 use Vasoft\Joke\Db\Sql\Exceptions\ConnectionException;
@@ -94,7 +95,7 @@ class ForumUserRepository
     {
         $result = $this->connection->query(
             <<<'SQL'
-                    SELECT u.id, u.email, f.nickname, u.password,
+                    SELECT u.id, u.email, f.nickname, u.password, u.auth_version,
                         CASE
                             WHEN f.blocked_to IS NULL THEN 0
                             WHEN f.blocked_to < NOW() THEN 0
@@ -114,6 +115,7 @@ class ForumUserRepository
                 'forum_nickname' => $exists['nickname'],
                 'email' => $exists['email'],
                 'banned' => 1 === (int) $exists['banned'],
+                'auth_version' => (int) ($exists['auth_version'] ?? 0),
             ]);
 
             return new User($exists['id'], $props);
@@ -130,6 +132,7 @@ class ForumUserRepository
                 u.email,
                 f.nickname,
                 u.last_visit,
+                u.auth_version,
                 CASE
                        WHEN f.blocked_to IS NULL THEN 0
                        WHEN f.blocked_to < NOW() THEN 0
@@ -151,6 +154,7 @@ class ForumUserRepository
                 'forum_nickname' => $exists['nickname'],
                 'email' => $exists['email'],
                 'last_visit' => $exists['last_visit'],
+                'auth_version' => (int) ($exists['auth_version'] ?? 0),
                 'banned' => 1 === (int) $exists['banned'],
                 'banned_to' => $exists['blocked_to'],
             ]);
@@ -159,6 +163,17 @@ class ForumUserRepository
         }
 
         return null;
+    }
+
+    public function getAuthVersion(int $id): ?int
+    {
+        $result = $this->connection->query(
+            'SELECT auth_version FROM user WHERE id = :id LIMIT 1',
+            ['id' => $id],
+        );
+        $user = $result->fetch();
+
+        return false === $user ? null : (int) ($user['auth_version'] ?? 0);
     }
 
     /**
@@ -205,11 +220,14 @@ class ForumUserRepository
         );
     }
 
-    public function updatePassword(User $user, string $password): bool
+    public function updatePassword(UserInterface $user, string $password, int $authVersion): bool
     {
         $passwordHash = $this->passwordHasher->hash($password);
 
-        return $this->authRepository->update($user, ['password' => $passwordHash]);
+        return 1 === $this->connection->execute(
+            'UPDATE user SET password = :password, auth_version = auth_version + 1 WHERE id = :id AND auth_version = :auth_version',
+            ['password' => $passwordHash, 'id' => $user->id, 'auth_version' => $authVersion],
+        );
     }
     public function getUserData(int $id): false|array{
         $queryResult = $this->connection->query(

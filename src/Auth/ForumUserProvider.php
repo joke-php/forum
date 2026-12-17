@@ -23,6 +23,14 @@ class ForumUserProvider implements UserProviderInterface
 
     public function enrich(UserInterface $user): ?UserInterface
     {
-        return $this->userRepo->getActive((int)$user->id);
+        $loadedUser = $this->userRepo->getActive((int) $user->id);
+        if (null !== $loadedUser && $user->data->has('authenticated_auth_version')) {
+            $loadedUser->data->set(
+                'authenticated_auth_version',
+                $user->data->getInt('authenticated_auth_version', 0),
+            );
+        }
+
+        return $loadedUser;
     }
 }

@@ -5,12 +5,13 @@ declare(strict_types=1);
 namespace Vasoft\Joke\Forum\Auth\Base;
 
 use Vasoft\Joke\Auth\User;
+use Vasoft\Joke\Collections\PropsCollection;
 use Vasoft\Joke\Contract\Auth\AuthenticatorInterface;
 use Vasoft\Joke\Contract\Auth\UserInterface;
 use Vasoft\Joke\Db\Sql\ConnectionManager;
+use Vasoft\Joke\Db\Sql\Contract\ConnectionInterface;
 use Vasoft\Joke\Db\Sql\Exceptions\QueryException;
 use Vasoft\Joke\Http\HttpRequest;
-use Vasoft\Joke\Db\Sql\Contract\ConnectionInterface;
 use Vasoft\Joke\Http\Response\Response;
 
 class CookieAuthenticator implements AuthenticatorInterface
@@ -33,15 +34,21 @@ class CookieAuthenticator implements AuthenticatorInterface
         }
         $result = $this->connection->query(
             <<<'SQL'
-                SELECT user_id FROM user_remember_tokens
-                WHERE token = :token AND expires_at >= NOW()
+                SELECT t.user_id, t.auth_version
+                FROM user_remember_tokens t
+                INNER JOIN user u ON u.id = t.user_id
+                WHERE t.token = :token
+                  AND t.expires_at >= NOW()
+                  AND COALESCE(t.auth_version, 0) = COALESCE(u.auth_version, 0)
                 LIMIT 1
                 SQL,
             ['token' => $token],
         );
         $exists = $result->fetch();
         if (false !== $exists) {
-            return new User($exists['user_id']);
+            $authVersion = (int) ($exists['auth_version'] ?? 0);
+
+            return new User($exists['user_id'], new PropsCollection(['authenticated_auth_version' => $authVersion]));
         }
 
         return null;
@@ -57,29 +64,30 @@ class CookieAuthenticator implements AuthenticatorInterface
         $this->revokeToken($token);
     }
 
-    public function save(UserInterface $user, Response $response): void
+    public function save(UserInterface $user, Response $response, int $authVersion): void
     {
         // 30 дней
         $ttl = 2592000;
         $token = bin2hex(random_bytes(32));
+        $expiresAt = new \DateTimeImmutable()->modify("+{$ttl} seconds");
+        $this->connection->execute(
+            <<<'SQL'
+                INSERT INTO user_remember_tokens (user_id, token, expires_at, auth_version)
+                VALUES (:user_id, :token, :expires_at, :auth_version)
+                SQL,
+            [
+                'user_id' => $user->id,
+                'token' => $token,
+                'expires_at' => $expiresAt->format('Y-m-d H:i:s'),
+                'auth_version' => $authVersion,
+            ],
+        );
         $response->cookies->add(
             static::VAR_USER_DATA,
             $token,
             lifetime: $ttl,
             secure: true,
             httpOnly: true,
-        );
-        $expiresAt = new \DateTimeImmutable()->modify("+{$ttl} seconds");
-        $this->connection->execute(
-            <<<'SQL'
-                INSERT INTO user_remember_tokens (user_id, token, expires_at)
-                VALUES (:user_id, :token, :expires_at)
-                SQL,
-            [
-                'user_id' => $user->id,
-                'token' => $token,
-                'expires_at' => $expiresAt->format('Y-m-d H:i:s'),
-            ],
         );
     }
 

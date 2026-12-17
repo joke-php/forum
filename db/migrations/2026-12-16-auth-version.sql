@@ -1,0 +1,5 @@
+ALTER TABLE user
+    ADD COLUMN auth_version INT UNSIGNED NOT NULL DEFAULT 0;
+
+ALTER TABLE user_remember_tokens
+    ADD COLUMN auth_version INT UNSIGNED NOT NULL DEFAULT 0;

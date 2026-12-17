@@ -1,22 +1,24 @@
 CREATE TABLE IF NOT EXISTS user
 (
-    id         INT UNSIGNED PRIMARY KEY AUTO_INCREMENT,
-    email      VARCHAR(255) NOT NULL UNIQUE,
-    password   VARCHAR(255) NOT NULL,
-    confirmed  BOOLEAN  DEFAULT FALSE,
-    blocked_to DATETIME     NULL,
-    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-    last_visit DATETIME,
+    id             INT UNSIGNED PRIMARY KEY AUTO_INCREMENT,
+    email          VARCHAR(255) NOT NULL UNIQUE,
+    password       VARCHAR(255) NOT NULL,
+    confirmed      BOOLEAN  DEFAULT FALSE,
+    blocked_to     DATETIME     NULL,
+    created_at     DATETIME DEFAULT CURRENT_TIMESTAMP,
+    last_visit     DATETIME,
+    auth_version   INT UNSIGNED NOT NULL DEFAULT 0,
     INDEX idx_email (email)
 );
 
 CREATE TABLE user_remember_tokens
 (
-    id         INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
-    user_id    INT UNSIGNED NOT NULL,
-    token      VARCHAR(64)  NOT NULL UNIQUE,
-    expires_at DATETIME     NOT NULL,
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    id             INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    user_id        INT UNSIGNED NOT NULL,
+    token          VARCHAR(64)  NOT NULL UNIQUE,
+    expires_at     DATETIME     NOT NULL,
+    created_at     TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    auth_version   INT UNSIGNED NOT NULL DEFAULT 0,
     INDEX idx_user_id (user_id),
     INDEX idx_token (token),
     INDEX idx_expires_at (expires_at),

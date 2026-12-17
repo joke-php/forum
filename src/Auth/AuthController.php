@@ -319,6 +319,7 @@ class AuthController
         $response = $builder->buildResponse(JsonResponse::class);
         $cookieAuthenticator->revokeCurrent($response);
         $request->session->set(SessionAuthenticator::VAR_USER_DATA, '');
+        $request->session->unset(SessionAuthenticator::VAR_AUTH_VERSION);
         $csrfTokenManager->reset($request, $response);
 
         return $response;
@@ -367,10 +368,12 @@ class AuthController
                 $errors[] = 'Пользователь с таким именем и паролем не существует';
             } else {
                 $request->session->set(SessionAuthenticator::VAR_USER_DATA, $user->id);
+                $authVersion = $user->data->getInt('auth_version', 0);
+                $request->session->set(SessionAuthenticator::VAR_AUTH_VERSION, $authVersion);
                 if ('ok' === $remember) {
                     /** @var CookieAuthenticator $authenticator */
                     $authenticator = $container->make(CookieAuthenticator::class);
-                    $authenticator->save($user, $response);
+                    $authenticator->save($user, $response, $authVersion);
                 }
                 if ('' === $user->data->getString('last_visit', '')) {
                     // @todo Подтверждение соглашений
@@ -392,6 +395,7 @@ class AuthController
         ResponseBuilder $builder,
         ForumUserRepository $userRepo,
         AuthService $authService,
+        CookieAuthenticator $cookieAuthenticator,
     ): JsonResponse {
         $password = trim($request->json['password'] ?? '');
         $passwordConfirmation = trim($request->json['confirm'] ?? '');
@@ -405,11 +409,27 @@ class AuthController
         /** @var JsonResponse $response */
         $response = $builder->buildResponse(JsonResponse::class);
         $message = '';
-        if ([] === $errors) {
-            $user = $authService->getUser();
-            if (!$userRepo->updatePassword($user, $password)) {
+        $user = $authService->getUser();
+        if (!$user->authorized || null === $user->id || !$user->data->has('authenticated_auth_version')) {
+            $errors[] = 'Необходима авторизация';
+        } elseif ([] === $errors) {
+            $authVersion = $user->data->getInt('authenticated_auth_version', 0);
+            $cookieUser = $cookieAuthenticator->authenticate();
+            $rememberCurrent = null !== $cookieUser
+                && (string) $cookieUser->id === (string) $user->id
+                && $cookieUser->data->getInt('authenticated_auth_version', 0) === $authVersion;
+            if (!$userRepo->updatePassword($user, $password, $authVersion)) {
                 $errors[] = 'Ошибка обновления пароля';
             } else {
+                $newVersion = $authVersion + 1;
+                if ($rememberCurrent) {
+                    $cookieAuthenticator->save($user, $response, $newVersion);
+                }
+                if (!$request->session->isStarted() || !session_regenerate_id(true)) {
+                    throw new \RuntimeException('Не удалось обновить сессию');
+                }
+                $request->session->set(SessionAuthenticator::VAR_USER_DATA, $user->id);
+                $request->session->set(SessionAuthenticator::VAR_AUTH_VERSION, $newVersion);
                 $message = 'Пароль изменен';
             }
         }
