@@ -109,11 +109,18 @@
                     body: new FormData(form),
                 });
 
-                if (!response.ok && response.status === 403) {
-                    showError('Вы не авторизованы или у вас нет прав на отправку сообщения');
-                    subject.focus();
-                    return;
+                if (!response.ok) {
+                    if (response.status === 403) {
+                        showError('Вы не авторизованы или у вас нет прав на создание темы');
+                        textarea.focus();
+                        return;
+                    } else if (response.status === 429) {
+                        showError('Слишком много попыток отправки. Подождите минуту и попробуйте снова');
+                        textarea.focus();
+                        return;
+                    }
                 }
+
 
                 const data = await response.json();
                 if (data.success && data.topicUrl) {
