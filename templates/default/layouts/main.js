@@ -93,6 +93,14 @@
                         body: formData,
                     });
 
+                    if (response.status === 429) {
+                        const seconds = Number(response.headers.get('Retry-After'));
+                        showError([seconds > 0
+                            ? `Слишком много попыток входа. Повторите через ${Math.ceil(seconds)} с.`
+                            : 'Слишком много попыток входа. Попробуйте позже.']);
+                        return;
+                    }
+
                     if (!response.ok) {
                         throw new Error(`HTTP error! status: ${response.status}`);
                     }
@@ -329,6 +337,39 @@
 
         return result;
     }
+    async function getPublicationLimitMessage(response) {
+        let message = 'Достигнут лимит публикаций.';
+        try {
+            const body = await response.json();
+            if (typeof body?.message === 'string' && body.message.trim() !== '') {
+                message = body.message;
+            }
+        } catch {
+            // Прокси может вернуть ответ 429 с пустым телом или без JSON.
+        }
+
+        const retryAfter = response.headers.get('Retry-After');
+        const seconds = Number(retryAfter);
+        if (!/^\d+$/.test(retryAfter) || !Number.isSafeInteger(seconds)) {
+            return `${message} Попробуйте позже.`;
+        }
+        if (seconds === 0) {
+            return `${message} Можно попробовать снова.`;
+        }
+
+        const parts = [];
+        let remaining = seconds;
+        for (const [size, unit] of [[86400, 'д'], [3600, 'ч'], [60, 'мин'], [1, 'с']]) {
+            const value = Math.floor(remaining / size);
+            if (value > 0) {
+                parts.push(`${value} ${unit}`);
+                remaining %= size;
+            }
+        }
+
+        return `${message} Повторите через ${parts.join(' ')}.`;
+    }
+
     if (typeof window.JokeForum === 'undefined') {
         window.JokeForum = {}
     }
@@ -343,5 +384,6 @@
         createHidden: createHidden,
         getCsrfToken: getCsrfToken,
         getSmartPreview: getSmartPreview,
+        getPublicationLimitMessage: getPublicationLimitMessage,
     });
 })(window, document);

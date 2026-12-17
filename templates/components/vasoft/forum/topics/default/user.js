@@ -29,6 +29,7 @@
         form.method = 'post';
         form.action = '/topic';
         const messages = JokeForum.createEl('div', ['message', 'message_error']);
+        messages.setAttribute('role', 'alert');
         messages.style.display = 'none';
         const subject = JokeForum.createTextInput('text', 'subject', 'Введите название темы', [], [], {});
         const subjectInput = subject.querySelector('input');
@@ -115,7 +116,7 @@
                         textarea.focus();
                         return;
                     } else if (response.status === 429) {
-                        showError('Слишком много попыток отправки. Подождите минуту и попробуйте снова');
+                        showError(await JokeForum.getPublicationLimitMessage(response));
                         textarea.focus();
                         return;
                     }

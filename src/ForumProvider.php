@@ -13,6 +13,7 @@ use Vasoft\Joke\Forum\Auth\Base\AuthRepository;
 use Vasoft\Joke\Forum\Auth\Base\ConsentRepository;
 use Vasoft\Joke\Forum\Auth\Base\CookieAuthenticator;
 use Vasoft\Joke\Forum\Auth\ForumUserRepository;
+use Vasoft\Joke\Forum\Auth\LoginAttemptLimiter;
 use Vasoft\Joke\Forum\Auth\PasswordHasher;
 use Vasoft\Joke\Forum\Component\ForumTopicComponent;
 use Vasoft\Joke\Forum\Component\ForumTopicsComponent;
@@ -57,6 +58,7 @@ class ForumProvider extends AbstractProvider implements ConfigurableServiceProvi
         $this->serviceContainer->registerSingleton(ConsentRepository::class, ConsentRepository::class);
 
         $this->serviceContainer->registerSingleton(ForumUserRepository::class, ForumUserRepository::class);
+        $this->serviceContainer->registerSingleton(LoginAttemptLimiter::class, LoginAttemptLimiter::class);
         $this->serviceContainer->registerSingleton(TopicRepository::class, TopicRepository::class);
         $this->serviceContainer->registerSingleton(MessageRepository::class, MessageRepository::class);
         $this->serviceContainer->registerSingleton(SectionRepository::class, SectionRepository::class);
@@ -85,6 +87,7 @@ class ForumProvider extends AbstractProvider implements ConfigurableServiceProvi
             SectionRepository::class,
             MenuManager::class,
             ForumUserRepository::class,
+            LoginAttemptLimiter::class,
             AuthRepository::class,
         ];
     }

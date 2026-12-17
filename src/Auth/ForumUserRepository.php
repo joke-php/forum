@@ -23,6 +23,9 @@ use Vasoft\Joke\Forum\Auth\Base\AuthRepository;
  */
 class ForumUserRepository
 {
+    // Для неизвестных логинов используем те же параметры Argon2id, что и для обычных паролей.
+    private const string DUMMY_PASSWORD_HASH = '$argon2id$v=19$m=65536,t=4,p=3$ZzR1dGN2ci43YjAuUEJYTw$p17zYgYkGlet1C3OTgdhr3HZZyNMLtLdPT3frC1jytk';
+
     private ConnectionInterface $connection;
 
     /**
@@ -91,7 +94,7 @@ class ForumUserRepository
         return null;
     }
 
-    public function getByEmailAndPassword(string $email, string $password): ?User
+    public function getByEmailAndPassword(string $email, #[\SensitiveParameter] string $password): ?User
     {
         $result = $this->connection->query(
             <<<'SQL'
@@ -110,7 +113,12 @@ class ForumUserRepository
         );
 
         $exists = $result->fetch();
-        if ($exists && $this->passwordHasher->verify($password, $exists['password'])) {
+        if (!isset($exists['password'])) {
+            $this->passwordHasher->verify($password, self::DUMMY_PASSWORD_HASH);
+
+            return null;
+        }
+        if ($this->passwordHasher->verify($password, $exists['password'])) {
             $props = new PropsCollection([
                 'forum_nickname' => $exists['nickname'],
                 'email' => $exists['email'],

@@ -26,6 +26,7 @@ use Vasoft\Joke\Http\Csrf\CsrfTokenManager;
 use Vasoft\Joke\Http\HttpRequest;
 use Vasoft\Joke\Http\Response\JsonResponse;
 use Vasoft\Joke\Http\Response\ResponseBuilder;
+use Vasoft\Joke\Http\Response\ResponseStatus;
 use Vasoft\Joke\Mail\Address;
 use Vasoft\Joke\Mail\Email;
 use Vasoft\Joke\Mail\MailException;
@@ -334,8 +335,9 @@ class AuthController
      *
      * @param HttpRequest         $request   Текущий HTTP-запрос с данными формы
      * @param ResponseBuilder     $builder   Фабрика для создания ответов
-     * @param ForumUserRepository $userRepo  Репозиторий для поиска пользователей по credentials
+     * @param ForumUserRepository $userRepo  Репозиторий пользователей для записи даты посещения
      * @param ServiceContainer    $container DI-контейнер для получения зависимостей (например, CookieAuthenticator)
+     * @param LoginAttemptLimiter $attempts  Проверка пароля с ограничением попыток на логин
      *
      * @return JsonResponse JSON-ответ со статусом операции и списком ошибок (если есть)
      *
@@ -349,6 +351,7 @@ class AuthController
         ResponseBuilder $builder,
         ForumUserRepository $userRepo,
         ServiceContainer $container,
+        LoginAttemptLimiter $attempts,
     ): JsonResponse {
         $email = trim(strip_tags($request->post->getString('login', '')));
         $password = trim(strip_tags($request->post->getString('password', '')));
@@ -363,8 +366,12 @@ class AuthController
             $errors[] = 'Введен не корректны адрес электронной почты';
         }
         if ([] === $errors) {
-            $user = $userRepo->getByEmailAndPassword($email, $password);
-            if (null === $user) {
+            ['user' => $user, 'retryAfter' => $retryAfter] = $attempts->verify($email, $password);
+            if ($retryAfter > 0) {
+                $response->setStatus(ResponseStatus::TOO_MANY_REQUESTS);
+                $response->headers->set('Retry-After', $retryAfter);
+                $errors[] = 'Слишком много попыток входа. Попробуйте позже.';
+            } elseif (null === $user) {
                 $errors[] = 'Пользователь с таким именем и паролем не существует';
             } else {
                 $request->session->set(SessionAuthenticator::VAR_USER_DATA, $user->id);

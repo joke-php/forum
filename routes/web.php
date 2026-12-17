@@ -6,10 +6,13 @@ use Vasoft\Joke\Auth\AuthMiddleware;
 use Vasoft\Joke\Auth\AuthService;
 use Vasoft\Joke\Auth\Rights\RightsChecker;
 use Vasoft\Joke\Container\ServiceContainer;
+use Vasoft\Joke\Contract\Http\RateLimiter\ClientIdentifierInterface;
 use Vasoft\Joke\Contract\Http\RateLimiter\StorageInterface;
 use Vasoft\Joke\Forum\Auth\AuthController;
-use Vasoft\Joke\Forum\Demo\Controller;
+use Vasoft\Joke\Forum\PublicationQuotaMiddleware;
+use Vasoft\Joke\Forum\PublicationRateLimiterMiddleware;
 use Vasoft\Joke\Http\HttpRequest;
+use Vasoft\Joke\Http\RateLimiter\Identifier\IpIdentifier;
 use Vasoft\Joke\Http\RateLimiter\Identifier\IpWithUserAgentIdentifier;
 use Vasoft\Joke\Http\RateLimiter\RateLimiterConfig;
 use Vasoft\Joke\Http\RateLimiter\RateLimiterMiddleware;
@@ -18,7 +21,10 @@ use Vasoft\Joke\Http\Response\ResponseBuilder;
 use Vasoft\Joke\Http\Response\ResponseStatus;
 use Vasoft\Joke\Middleware\StdMiddleware;
 use Vasoft\Joke\Routing\Router;
+use Vasoft\Joke\Support\FileSystem;
 use Vasoft\JokeAvatar\Controller\AvatarController;
+// @todo временное решение для удобства
+$controllerClass = require dirname(__DIR__) . '/bootstrap/forum-controller.php';
 
 $managerMiddleware = static fn(
     AuthService $authService,
@@ -64,42 +70,57 @@ $managerUserMiddleware = static fn(
     ['forum:user.manage'],
     null,
 );
-/** @todo Подумать над группами маршрутов */
-$rateLimiter5in600Middleware = static fn(
+$rateLimiterMiddleware = static fn(
     StorageInterface $storage,
     RateLimiterConfig $config,
     ResponseBuilder $builder,
+    string $name,
+    int $limit,
+    int $window,
+    ?ClientIdentifierInterface $identifier = null,
 ) => new RateLimiterMiddleware(
     $storage,
-    new IpWithUserAgentIdentifier(),
+    new readonly class($name, $identifier ?? new IpWithUserAgentIdentifier()) implements ClientIdentifierInterface {
+        public function __construct(private string $name, private ClientIdentifierInterface $identifier) {}
+
+        public function identify(HttpRequest $request): string
+        {
+            $clientId = $this->identifier->identify($request) ?? 'ip:' . $request->server->getClientIp();
+
+            return $clientId . '#' . $this->name;
+        }
+    },
     $config,
     $builder,
-    limit: 5,
-    window: 600
+    limit: $limit,
+    window: $window
 );
-$rateLimiter2in60Middleware = static fn(
+$rateLimiterUserMiddleware = static fn(
     StorageInterface $storage,
     RateLimiterConfig $config,
     ResponseBuilder $builder,
-) => new RateLimiterMiddleware(
+    AuthService $authService,
+    string $name,
+    int $limit,
+    int $window,
+) => new PublicationRateLimiterMiddleware(
     $storage,
-    new IpWithUserAgentIdentifier(),
+    new readonly class($authService, $name) implements ClientIdentifierInterface {
+        public function __construct(private AuthService $authService, private string $name) {}
+
+        public function identify(HttpRequest $request): ?string
+        {
+            $user = $this->authService->getUser();
+
+            return $user->authorized && $user->id !== null
+                ? $this->name . ':user:' . $user->id
+                : null;
+        }
+    },
     $config,
     $builder,
-    limit: 2,
-    window: 60
-);
-$rateLimiter100in30Middleware = static fn(
-    StorageInterface $storage,
-    RateLimiterConfig $config,
-    ResponseBuilder $builder,
-) => new RateLimiterMiddleware(
-    $storage,
-    new IpWithUserAgentIdentifier(),
-    $config,
-    $builder,
-    limit: 100,
-    window: 30
+    publicationLimit: $limit,
+    window: $window,
 );
 
 /**
@@ -109,8 +130,21 @@ $router->get(
     path: '/avatar/{nickname}',
     handler: AvatarController::class,
     name: 'avatar.generate',
-)->addMiddleware($rateLimiter100in30Middleware, StdMiddleware::RATE_LIMITER->value);
-$router->post('/message', [Controller::class, 'addMessage'])
+)
+    ->addMiddleware(static fn(
+        StorageInterface $storage,
+        RateLimiterConfig $config,
+        ResponseBuilder $builder,
+    ) => $rateLimiterMiddleware(
+        $storage,
+        $config,
+        $builder,
+        'avatar',
+        100,
+        30
+    ), StdMiddleware::RATE_LIMITER->value)
+;
+$router->post('/message', [$controllerClass, 'addMessage'])
     ->setDefaultResponseClass(JsonResponse::class)
     ->addMiddleware(
         static fn(
@@ -125,15 +159,42 @@ $router->post('/message', [Controller::class, 'addMessage'])
             null,
         ),
     )
-    ->addMiddleware($rateLimiter2in60Middleware, StdMiddleware::RATE_LIMITER->value);
-$router->put('/message', [Controller::class, 'updateMessage'])
+    ->addMiddleware(static fn(
+        StorageInterface $storage,
+        RateLimiterConfig $config,
+        ResponseBuilder $builder,
+        AuthService $authService,
+    ) => $rateLimiterUserMiddleware(
+        $storage,
+        $config,
+        $builder,
+        $authService,
+        'message.add',
+        2,
+        60
+    ), StdMiddleware::RATE_LIMITER->value)
+    ->addMiddleware(static fn(
+        FileSystem $files,
+        RateLimiterConfig $config,
+        ResponseBuilder $builder,
+        AuthService $authService,
+    ) => new PublicationQuotaMiddleware(
+        $files,
+        $authService,
+        $config,
+        $builder,
+        'message.add.monthly',
+        100,
+    ), StdMiddleware::RATE_LIMITER->value.'_monthly')
+;
+$router->put('/message', [$controllerClass, 'updateMessage'])
     ->setDefaultResponseClass(JsonResponse::class)
     ->addMiddleware($managerMiddleware);
-$router->delete('/message/{id:int}', [Controller::class, 'deleteMessage'])
+$router->delete('/message/{id:int}', [$controllerClass, 'deleteMessage'])
     ->setDefaultResponseClass(JsonResponse::class)
     ->addMiddleware($managerMiddleware);
 
-$router->post('/topic', [Controller::class, 'addTopic'])
+$router->post('/topic', [$controllerClass, 'addTopic'])
     ->setDefaultResponseClass(JsonResponse::class)
     ->addMiddleware(
         static fn(
@@ -148,46 +209,97 @@ $router->post('/topic', [Controller::class, 'addTopic'])
             null,
         ),
     )
-    ->addMiddleware($rateLimiter2in60Middleware, StdMiddleware::RATE_LIMITER->value);
-$router->put('/topic/{topicId:int}', [Controller::class, 'updateTopic'])
+    ->addMiddleware(static fn(
+        StorageInterface $storage,
+        RateLimiterConfig $config,
+        ResponseBuilder $builder,
+        AuthService $authService,
+    ) => $rateLimiterUserMiddleware(
+        $storage,
+        $config,
+        $builder,
+        $authService,
+        'topic.add',
+        2,
+        60
+    ), StdMiddleware::RATE_LIMITER->value)
+    ->addMiddleware(static fn(
+        FileSystem $files,
+        RateLimiterConfig $config,
+        ResponseBuilder $builder,
+        AuthService $authService,
+    ) => new PublicationQuotaMiddleware(
+        $files,
+        $authService,
+        $config,
+        $builder,
+        'topic.add.monthly',
+        10,
+    ), StdMiddleware::RATE_LIMITER->value.'_monthly');
+
+$router->put('/topic/{topicId:int}', [$controllerClass, 'updateTopic'])
     ->setDefaultResponseClass(JsonResponse::class)
     ->addMiddleware($managerTopicMiddleware);
-$router->delete('/topic/{id:int}', [Controller::class, 'deleteTopic'])
+$router->delete('/topic/{id:int}', [$controllerClass, 'deleteTopic'])
     ->setDefaultResponseClass(JsonResponse::class)
     ->addMiddleware($managerTopicMiddleware);
 
-$router->post('/section', [Controller::class, 'addSection'])
+$router->post('/section', [$controllerClass, 'addSection'])
     ->setDefaultResponseClass(JsonResponse::class)
     ->addMiddleware($managerSectionMiddleware);
-$router->put('/section/{id:int}', [Controller::class, 'updateSection'])
+$router->put('/section/{id:int}', [$controllerClass, 'updateSection'])
     ->setDefaultResponseClass(JsonResponse::class)
     ->addMiddleware($managerSectionMiddleware);
-$router->delete('/section/{id:int}', [Controller::class, 'deleteSection'])
+$router->delete('/section/{id:int}', [$controllerClass, 'deleteSection'])
     ->setDefaultResponseClass(JsonResponse::class)
     ->addMiddleware($managerSectionMiddleware);
-$router->put('/ban/{id:int}', [Controller::class, 'ban'])
+$router->put('/ban/{id:int}', [$controllerClass, 'ban'])
     ->setDefaultResponseClass(JsonResponse::class)
     ->addMiddleware($managerUserMiddleware);
-$router->delete('/ban/{id:int}', [Controller::class, 'unban'])
+$router->delete('/ban/{id:int}', [$controllerClass, 'unban'])
     ->setDefaultResponseClass(JsonResponse::class)
     ->addMiddleware($managerUserMiddleware);
 
 $router->get('/user/register', [AuthController::class, 'registerForm']);
 $router->post('/user/register', [AuthController::class, 'register'])
-    ->addMiddleware($rateLimiter5in600Middleware, StdMiddleware::RATE_LIMITER->value);
-$router->post('/user/login', [AuthController::class, 'auth']);
+    ->addMiddleware(static fn(
+        StorageInterface $storage,
+        RateLimiterConfig $config,
+        ResponseBuilder $builder,
+    ) => $rateLimiterMiddleware(
+        $storage,
+        $config,
+        $builder,
+        'register',
+        5,
+        600
+    ), StdMiddleware::RATE_LIMITER->value);
+$router->post('/user/login', [AuthController::class, 'auth'])
+    ->addMiddleware(static fn(
+        StorageInterface $storage,
+        RateLimiterConfig $config,
+        ResponseBuilder $builder,
+    ) => $rateLimiterMiddleware(
+        $storage,
+        $config,
+        $builder,
+        'login',
+        20,
+        600,
+        new IpIdentifier(),
+    ), StdMiddleware::RATE_LIMITER->value);
+
 $router->post('/user/logout', [AuthController::class, 'logout']);
 $router->put('/user/pass', [AuthController::class, 'changePassword']);
 $router->get('/user/pass', [AuthController::class, 'passwordForm']);
 $router->get('/user/profile', [AuthController::class, 'profileForm']);
 $router->get(
     '/[{category:slug}[/{sub:slug}]]',
-    static function (ServiceContainer $container, HttpRequest $request) {
+    static function (ServiceContainer $container, HttpRequest $request) use ($controllerClass) {
         /** @todo доработать make контейнера для массива */
-        /** @var Controller $controller */
-        $controller = $container->make(Controller::class);
+        $controller = $container->make($controllerClass);
         $params = $container->getParameterResolver()->resolveForCallable(
-            [Controller::class, 'index'],
+            [$controllerClass, 'index'],
             [
                 'category' => $request->props->getString('category', ''),
                 'sub' => $request->props->getString('sub', ''),
@@ -199,12 +311,11 @@ $router->get(
 );
 $router->get(
     '/{category:slug}/{sub:slug}/{topicId:int}',
-    static function (ServiceContainer $container, HttpRequest $request) {
+    static function (ServiceContainer $container, HttpRequest $request) use ($controllerClass) {
         /** @todo доработать make контейнера для массива */
-        /** @var Controller $controller */
-        $controller = $container->make(Controller::class);
+        $controller = $container->make($controllerClass);
         $params = $container->getParameterResolver()->resolveForCallable(
-            [Controller::class, 'topic'],
+            [$controllerClass, 'topic'],
             [
                 'category' => $request->props->getString('category', ''),
                 'sub' => $request->props->getString('sub', ''),
