@@ -56,7 +56,7 @@ class RightsSource implements RightsSourceInterface
      */
     public function getRights(UserInterface $user): array
     {
-        if (null === $user->id) {
+        if (null === $user->id || $user->data->getBool('restricted', true) || $user->data->getBool('banned', true)) {
             return [];
         }
         if (array_key_exists($user->id, $this->rights)) {

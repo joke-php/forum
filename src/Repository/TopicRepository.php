@@ -7,6 +7,8 @@ namespace Vasoft\Joke\Forum\Repository;
 use Vasoft\Joke\Db\Sql\ConnectionManager;
 use Vasoft\Joke\Db\Sql\Contract\ConnectionInterface;
 use Vasoft\Joke\Db\Sql\Exceptions\QueryException;
+use Vasoft\Joke\Forum\Legal\Actor;
+use Vasoft\Joke\Forum\Legal\LegalRepository;
 
 class TopicRepository
 {
@@ -26,7 +28,7 @@ class TopicRepository
     {
         if (null === $sectionId) {
             $result = $this->connection->query(
-                'SELECT count(id) AS cnt FROM forum_topic;',
+                'SELECT count(id) AS cnt FROM v_forum_public_topic;',
             );
         } else {
             $result = $this->connection->query(
@@ -42,7 +44,7 @@ class TopicRepository
                         )
                     SELECT
                         count(t.id) AS cnt
-                    FROM forum_topic t
+                    FROM v_forum_public_topic t
                     WHERE t.section_id IN (SELECT id FROM section_tree);
                     SQL,
                 ['section_id' => $sectionId],
@@ -59,14 +61,14 @@ class TopicRepository
                 <<<'SQL'
                     SELECT
                         t.id,
-                        t.name,
+                        t.name,t.current_event_id,
                         t.user_id,
                         t.created_at,
                         t.updated_at,
                         t.messages,
                         t.section_id,
                         t.priority
-                    FROM forum_topic t
+                    FROM v_forum_public_topic t
                     ORDER BY t.priority, t.updated_at DESC
                     LIMIT :offset, :limit;
                     SQL,
@@ -86,14 +88,14 @@ class TopicRepository
                         )
                     SELECT
                         t.id,
-                        t.name,
+                        t.name,t.current_event_id,
                         t.user_id,
                         t.created_at,
                         t.updated_at,
                         t.messages,
                         t.section_id,
                         t.priority
-                    FROM forum_topic t
+                    FROM v_forum_public_topic t
                     WHERE t.section_id IN (SELECT id FROM section_tree)
                     ORDER BY t.priority, t.updated_at DESC
                     LIMIT :offset, :limit;
@@ -112,26 +114,22 @@ class TopicRepository
         }
 
         foreach ($topics as &$topic) {
-            $topic['isUnread'] =(null !== $userId) ? ($unreadStatuses[$topic['id']] ?? true) : false;
+            $topic['isUnread'] = (null !== $userId) ? ($unreadStatuses[$topic['id']] ?? true) : false;
         }
 
         return $topics;
     }
 
-    public function markRead(int $topicId, int $userId, \DateTime $time): void
+    public function markRead(int $topicId, Actor $actor, \DateTime $time): void
     {
-        $this->connection->query(
+        (new LegalRepository($this->connection))->eligible($actor, fn() => $this->connection->execute(
             <<<'SQL'
-                INSERT INTO forum_read_tracker (user_id, topic_id, last_read)
-                VALUES (:user_id, :topic_id, :last_read)
-                ON DUPLICATE KEY UPDATE last_read = :last_read
+                    INSERT INTO forum_read_tracker(user_id,topic_id,last_read)
+                    SELECT :user_id,id,:stamp FROM v_forum_public_topic WHERE id=:topic
+                    ON DUPLICATE KEY UPDATE last_read=GREATEST(last_read,VALUES(last_read))
                 SQL,
-            [
-                'user_id' => $userId,
-                'topic_id' => $topicId,
-                'last_read' => $time->format('Y-m-d H:i:s'),
-            ],
-        );
+            ['user_id' => $actor->id, 'topic' => $topicId, 'stamp' => $time->format('Y-m-d H:i:s')],
+        ));
     }
 
     private function getUnreadStatuses(array $topicIds, int $userId): array
@@ -151,7 +149,7 @@ class TopicRepository
                         WHEN rt.last_read < t.updated_at THEN 1
                         ELSE 0
                     END as is_unread
-                FROM forum_topic t
+                FROM v_forum_public_topic t
                 LEFT JOIN forum_read_tracker rt
                     ON rt.user_id = :user_id AND rt.topic_id = t.id
                 WHERE t.id IN ({$ids})
@@ -175,10 +173,10 @@ class TopicRepository
                 <<<'SQL'
                     SELECT
                         t.id,
-                        t.name,
+                        t.name,t.current_event_id,
                         t.user_id,
                         t.messages
-                    FROM forum_topic t
+                    FROM v_forum_public_topic t
                     WHERE t.id = :topic_id
                     ORDER BY t.priority, t.updated_at DESC;
                     SQL,
@@ -188,10 +186,10 @@ class TopicRepository
                 <<<'SQL'
                     SELECT
                         t.id,
-                        t.name,
+                        t.name,t.current_event_id,
                         t.user_id,
                         t.messages
-                    FROM forum_topic t
+                    FROM v_forum_public_topic t
                     WHERE t.id = :topic_id AND t.section_id = :section_id
                     ORDER BY t.priority, t.updated_at DESC;
                     SQL,
@@ -201,51 +199,12 @@ class TopicRepository
         return $result->fetch();
     }
 
-    public function addTopic(int|string|null $id, int $sectionId, string $subject, string $message): int
-    {
-
-        $this->connection->beginTransaction();
-
-        try {
-            $result = $this->connection->execute(
-                <<<'SQL'
-                    INSERT INTO forum_topic ( section_id, name, user_id)
-                    VALUES (:section_id, :name, :user_id);
-                    SQL,
-                ['section_id' => $sectionId, 'name' => $subject, 'user_id' => $id],
-            );
-
-            if (0 === $result) {
-                throw new QueryException('Error adding topic');
-            }
-            $topicId = $this->connection->getLastInsertId();
-            // @todo в контроллер
-            $this->connection->execute(
-                <<<'SQL'
-                    INSERT INTO forum_messages (topic_id, user_id, content)
-                    VALUES (:topic_id, :user_id, :message);
-                    SQL,
-                ['user_id' => $id, 'message' => $message, 'topic_id' => $topicId],
-            );
-
-            $this->connection->commit();
-
-            return (int) $topicId;
-        } catch (\Throwable $e) {
-            if ($this->connection->transactionLevel > 0) {
-                $this->connection->rollBack();
-            }
-
-            throw $e;
-        }
-    }
-
     public function exists(int $topicId): bool
     {
         $result = $this->connection->query(
             <<<'SQL'
                 SELECT id
-                FROM forum_topic
+                FROM v_forum_public_topic
                 WHERE id = :topic_id
                 SQL,
             [
@@ -256,28 +215,10 @@ class TopicRepository
         return false !== $result->fetch();
     }
 
-    public function update(int $topicId, array $data): bool
-    {
-        $fields = [];
-        foreach ($data as $key => $value) {
-            $fields[] = "{$key} = :{$key}";
-        }
-        $fields = implode(', ', $fields);
-        $data['topic_id'] = $topicId;
-        $result = $this->connection->execute(
-            <<< SQL
-                UPDATE forum_topic SET {$fields} WHERE id = :topic_id
-                SQL,
-            $data,
-        );
-
-        return $result > 0;
-    }
-
     public function delete(int $id): bool
     {
         $result = $this->connection->execute(
-            <<< 'SQL'
+            <<<'SQL'
                 DELETE FROM forum_topic WHERE id = :id
                 SQL,
             ['id' => $id],

@@ -19,15 +19,15 @@ class MessageRepository
 
     public function getMessages(?int $topicId, int $offset, int $limit, UserInterface $user): array
     {
-        return $user->authorized ? $this->connection->query(
+        return $user->authorized && !$user->data->getBool('restricted', true) ? $this->connection->query(
             <<<'SQL'
-                SELECT m.id, m.user_id, m.content, m.admin_note, m.created_at,
+                SELECT m.id, m.user_id, m.content, m.current_event_id, m.created_at,
                        CASE
                         WHEN t.last_read IS NULL THEN 1
                         WHEN t.last_read < m.created_at THEN 1
                         ELSE 0
                         END as is_unread
-                FROM forum_messages m
+                FROM v_forum_public_messages m
                 LEFT JOIN forum_read_tracker t ON m.topic_id = t.topic_id AND t.user_id = :user_id
                 WHERE m.topic_id = :topic_id
                 ORDER BY m.created_at
@@ -43,8 +43,8 @@ class MessageRepository
         )->all()
             : $this->connection->query(
                 <<<'SQL'
-                    SELECT m.id, m.user_id, m.content, m.admin_note, m.created_at, 0 as is_unread
-                    FROM forum_messages m
+                    SELECT m.id, m.user_id, m.content, m.current_event_id, m.created_at, 0 as is_unread
+                    FROM v_forum_public_messages m
                     WHERE m.topic_id = :topic_id
                     ORDER BY m.created_at
                     LIMIT :limit
@@ -63,7 +63,7 @@ class MessageRepository
         $result = $this->connection->query(
             <<<'SQL'
                 SELECT id
-                FROM forum_messages
+                FROM v_forum_public_messages
                 WHERE id = :message_id
                 SQL,
             [
@@ -74,42 +74,10 @@ class MessageRepository
         return false !== $result->fetch();
     }
 
-    public function addMessage(int $userId, int $topicId, string $message): int
-    {
-        $this->connection->execute(
-            'INSERT INTO forum_messages (topic_id, user_id, content) VALUES(:topic_id, :user_id, :content)',
-            [
-                'topic_id' => $topicId,
-                'user_id' => $userId,
-                'content' => $message,
-            ],
-        );
-
-        return (int) $this->connection->getLastInsertId();
-    }
-
-    public function updateMessage(int $messageId, array $data): bool
-    {
-        $fields = [];
-        foreach ($data as $key => $value) {
-            $fields[] = "{$key} = :{$key}";
-        }
-        $fields = implode(', ', $fields);
-        $data['message_id'] = $messageId;
-        $result = $this->connection->execute(
-            <<< SQL
-                UPDATE forum_messages SET {$fields} WHERE id = :message_id
-                SQL,
-            $data,
-        );
-
-        return $result > 0;
-    }
-
     public function deleteMessage(int $id): bool
     {
         $result = $this->connection->execute(
-            <<< 'SQL'
+            <<<'SQL'
                 DELETE FROM forum_messages WHERE id = :message_id
                 SQL,
             ['message_id' => $id],

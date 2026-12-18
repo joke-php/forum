@@ -13,6 +13,8 @@ use Vasoft\Joke\Db\Sql\Contract\ConnectionInterface;
 use Vasoft\Joke\Db\Sql\Exceptions\QueryException;
 use Vasoft\Joke\Http\HttpRequest;
 use Vasoft\Joke\Http\Response\Response;
+use Vasoft\Joke\Forum\Legal\Actor;
+use Vasoft\Joke\Forum\Legal\LegalRepository;
 
 class CookieAuthenticator implements AuthenticatorInterface
 {
@@ -36,7 +38,7 @@ class CookieAuthenticator implements AuthenticatorInterface
             <<<'SQL'
                 SELECT t.user_id, t.auth_version
                 FROM user_remember_tokens t
-                INNER JOIN user u ON u.id = t.user_id
+                INNER JOIN v_forum_eligible_user u ON u.id = t.user_id
                 WHERE t.token = :token
                   AND t.expires_at >= NOW()
                   AND COALESCE(t.auth_version, 0) = COALESCE(u.auth_version, 0)
@@ -70,18 +72,24 @@ class CookieAuthenticator implements AuthenticatorInterface
         $ttl = 2592000;
         $token = bin2hex(random_bytes(32));
         $expiresAt = new \DateTimeImmutable()->modify("+{$ttl} seconds");
-        $this->connection->execute(
-            <<<'SQL'
-                INSERT INTO user_remember_tokens (user_id, token, expires_at, auth_version)
-                VALUES (:user_id, :token, :expires_at, :auth_version)
-                SQL,
-            [
-                'user_id' => $user->id,
-                'token' => $token,
-                'expires_at' => $expiresAt->format('Y-m-d H:i:s'),
-                'auth_version' => $authVersion,
-            ],
+        $saved = (new LegalRepository($this->connection))->eligible(
+            Actor::from(new User($user->id, new PropsCollection(['authenticated_auth_version' => $authVersion]))),
+            fn() => $this->connection->execute(
+                <<<'SQL'
+                    INSERT INTO user_remember_tokens (user_id, token, expires_at, auth_version)
+                    VALUES (:user_id, :token, :expires_at, :auth_version)
+                    SQL,
+                [
+                    'user_id' => $user->id,
+                    'token' => $token,
+                    'expires_at' => $expiresAt->format('Y-m-d H:i:s'),
+                    'auth_version' => $authVersion,
+                ],
+            ),
         );
+        if (!$saved) {
+            return;
+        }
         $response->cookies->add(
             static::VAR_USER_DATA,
             $token,

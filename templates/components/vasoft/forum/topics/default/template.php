@@ -1,3 +1,9 @@
+{% if release %}
+<template id="forum-publication-notice">
+    <small>Отправляя материал, вы предоставляете оператору форума неисключительную лицензию на его использование
+        на условиях <a href="{{release.rules.url}}" target="_blank" rel="noopener noreferrer">правил форума</a>.</small>
+</template>
+{% endif %}
 {% if hasDescription %}
 <div class="forum-section__description">{{description}}</div>
 {% endif %}
@@ -7,7 +13,7 @@
     <button class="jf-adm-section-add btn btn_primary" data-parent="{{sectionId}}">Добавить подраздел</button>
     {% endif %}
     {% if hasNewTopicButton %}
-    <button class="jf-new-topic btn btn_primary" data-section="{{sectionId}}">Добавить тему</button>
+    <button data-key="{{create_key}}" data-release="{{release.id}}" class="jf-new-topic btn btn_primary" data-section="{{sectionId}}">Добавить тему</button>
     {% endif %}
     {% if manager %}
     <div class="forum-toolbar__manager">
@@ -26,7 +32,7 @@
     <span class="topic-meta">{{item.messages}} ответов</span>
     {% if canManageTopic %}
     <span class="forum-topic__toolbar">
-        <svg class="icon tool-btn jf-adm-topic-edit" data-id="{{item.id}}"><use href="#icon-edit"></use></svg>
+        <svg class="icon tool-btn jf-adm-topic-edit" data-key="{{item.edit_key}}" data-event="{{item.event_id}}" data-release="{{release.id}}" data-id="{{item.id}}"><use href="#icon-edit"></use></svg>
         <svg class="icon tool-btn jf-adm-topic-move"><use href="#icon-move"></use></svg>
         <svg class="icon tool-btn tool-btn_error jf-adm-topic-delete" data-id="{{item.id}}"><use href="#icon-delete"></use></svg>
     </span>

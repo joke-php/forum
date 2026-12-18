@@ -25,6 +25,9 @@ class ForumUserProvider implements UserProviderInterface
     {
         $loadedUser = $this->userRepo->getActive((int) $user->id);
         if (null !== $loadedUser && $user->data->has('authenticated_auth_version')) {
+            if ($loadedUser->data->getInt('auth_version', -1) !== $user->data->getInt('authenticated_auth_version', -2)) {
+                return null;
+            }
             $loadedUser->data->set(
                 'authenticated_auth_version',
                 $user->data->getInt('authenticated_auth_version', 0),

@@ -1,18 +1,18 @@
 -- 1. Пользователи (создаем базовых пользователей для форума)
- INSERT INTO user (id, email, password, confirmed, created_at, last_visit)
- VALUES (1, 'voral@example.com', '$2y$10$demo_hash_password_1', TRUE, '2026-09-01 10:00:00', '2026-10-22 12:00:00'),
-        (2, 'alex@example.com', '$2y$10$demo_hash_password_2', TRUE, '2026-09-05 14:30:00', '2026-10-21 09:15:00'),
-        (3, 'maria@example.com', '$2y$10$demo_hash_password_3', TRUE, '2026-09-10 11:20:00', '2026-10-20 18:45:00'),
-        (4, 'dmitry@example.com', '$2y$10$demo_hash_password_4', TRUE, '2026-09-15 16:00:00', '2026-10-22 08:30:00'),
-        (5, 'elena@example.com', '$2y$10$demo_hash_password_5', TRUE, '2026-09-20 09:45:00', '2026-10-19 22:10:00');
+ INSERT INTO user (id, subject_key, email, password, confirmed, created_at, last_visit)
+ VALUES (1, RANDOM_BYTES(16), 'voral@example.com', '$2y$10$demo_hash_password_1', TRUE, '2026-09-01 10:00:00', '2026-10-22 12:00:00'),
+        (2, RANDOM_BYTES(16), 'alex@example.com', '$2y$10$demo_hash_password_2', TRUE, '2026-09-05 14:30:00', '2026-10-21 09:15:00'),
+        (3, RANDOM_BYTES(16), 'maria@example.com', '$2y$10$demo_hash_password_3', TRUE, '2026-09-10 11:20:00', '2026-10-20 18:45:00'),
+        (4, RANDOM_BYTES(16), 'dmitry@example.com', '$2y$10$demo_hash_password_4', TRUE, '2026-09-15 16:00:00', '2026-10-22 08:30:00'),
+        (5, RANDOM_BYTES(16), 'elena@example.com', '$2y$10$demo_hash_password_5', TRUE, '2026-09-20 09:45:00', '2026-10-19 22:10:00');
 
 -- Профили пользователей форума (никнеймы)
-INSERT INTO forum_user (user_id, nickname)
-VALUES (1, 'Voral'),
-       (2, 'Alex'),
-       (3, 'Maria'),
-       (4, 'Dmitry'),
-       (5, 'Elena');
+INSERT INTO forum_user (user_id, author_key, nickname)
+VALUES (1, RANDOM_BYTES(16), 'Voral'),
+       (2, RANDOM_BYTES(16), 'Alex'),
+       (3, RANDOM_BYTES(16), 'Maria'),
+       (4, RANDOM_BYTES(16), 'Dmitry'),
+       (5, RANDOM_BYTES(16), 'Elena');
 ALTER TABLE forum_user AUTO_INCREMENT 6;
 -- 2. Разделы форума (Categories & Subcategories)
 -- Корневые разделы
@@ -229,3 +229,62 @@ UPDATE forum_topic ft
         GROUP BY topic_id
     ) fm ON ft.id = fm.topic_id
 SET ft.updated_at = fm.latest_message_date;
+
+-- 5. Тестовый выпуск и история публикаций только для чистого демостенда.
+START TRANSACTION;
+SET @demo_start = '2026-09-01 00:00:00';
+SET @rules = 'Демонстрационные правила. Обсуждайте темы уважительно. Не публикуйте личные данные и секреты.';
+SET @consent = 'Тестовое согласие на обработку вымышленных адреса почты и никнейма для создания демонстрационной учётной записи.';
+SET @privacy = 'Тестовая политика. На стенде хранятся данные учебных аккаунтов и сообщения. Используйте только вымышленные данные.';
+
+INSERT INTO legal_document (code, kind, title, body, sha256, archived_at)
+VALUES ('rules-demo-1', 'rules', 'Правила демофорума', @rules, UNHEX(SHA2(@rules, 256)), @demo_start),
+       ('consent-demo-1', 'consent', 'Тестовое согласие', @consent, UNHEX(SHA2(@consent, 256)), @demo_start),
+       ('privacy-demo-1', 'privacy', 'Тестовая политика конфиденциальности', @privacy, UNHEX(SHA2(@privacy, 256)), @demo_start);
+
+INSERT INTO legal_release (rules_code, consent_code, privacy_code, rules_label, consent_label, publish_label, starts_at)
+VALUES ('rules-demo-1', 'consent-demo-1', 'privacy-demo-1', 'Принимаю правила демофорума',
+        'Даю тестовое согласие на обработку данных', 'Опубликовать на демофоруме', @demo_start);
+SET @demo_release = LAST_INSERT_ID();
+
+-- Для каждого учебного аккаунта оба решения относятся к одной регистрации.
+INSERT INTO legal_agreement (subject_key, kind, document_code, release_id, accepted_at, channel, actor_kind, request_key, receipt_key)
+SELECT u.subject_key, d.kind, d.code, @demo_release, u.created_at, 'register', 'self', LEFT(UNHEX(SHA2(CONCAT('demo-register-', u.id), 256)), 16), RANDOM_BYTES(16)
+FROM user u CROSS JOIN legal_document d
+WHERE u.id BETWEEN 1 AND 5 AND d.code IN ('rules-demo-1', 'consent-demo-1');
+
+-- Формат PublicationService::digest v1. Перед каждой строкой идут четыре байта её длины в сетевом порядке.
+INSERT INTO forum_publication_event
+    (request_key, operation, topic_id, message_id, revision, digest, format, occurred_at,
+     actor_key, actor_kind, rules_code, release_id, accepted_at, acceptance_ref, auth_method)
+SELECT RANDOM_BYTES(16), p.op, p.topic_id, p.id, 1,
+       UNHEX(SHA2(CONCAT(
+           0x00000002, 'v1',
+           UNHEX(LPAD(HEX(LENGTH(p.op)), 8, '0')), p.op,
+           UNHEX(LPAD(HEX(LENGTH(p.topic_id)), 8, '0')), p.topic_id,
+           UNHEX(LPAD(HEX(LENGTH(p.id)), 8, '0')), p.id,
+           UNHEX(LPAD(HEX(LENGTH(p.subject)), 8, '0')), p.subject,
+           UNHEX(LPAD(HEX(LENGTH(p.content)), 8, '0')), p.content
+       ), 256)), 'v1', p.created_at, COALESCE(f.author_key, RANDOM_BYTES(16)), 'self', 'rules-demo-1', @demo_release,
+       COALESCE(a.accepted_at, @demo_start), COALESCE(a.receipt_key, RANDOM_BYTES(16)), 'demo'
+FROM (
+    SELECT m.id, m.topic_id, m.user_id, m.content, m.created_at,
+           IF(m.id = first_message.id, 'topic_create', 'reply_create') AS op,
+           IF(m.id = first_message.id, t.name, '') AS subject
+    FROM forum_messages m
+    JOIN forum_topic t ON t.id = m.topic_id
+    JOIN (SELECT topic_id, MIN(id) AS id FROM forum_messages GROUP BY topic_id) first_message ON first_message.topic_id = t.id
+    WHERE m.current_event_id IS NULL AND t.current_event_id IS NULL
+) p
+-- У первой публикации темы 1011 удалён автор. Сохраняем её без профиля.
+LEFT JOIN user u ON u.id = p.user_id
+LEFT JOIN forum_user f ON f.user_id = u.id
+LEFT JOIN legal_agreement a ON a.subject_key = u.subject_key AND a.release_id = @demo_release AND a.kind = 'rules'
+WHERE a.id IS NOT NULL OR (p.topic_id = 1011 AND p.user_id IS NULL)
+ORDER BY p.id;
+
+UPDATE forum_topic t JOIN forum_publication_event e ON e.topic_id = t.id AND e.operation = 'topic_create'
+SET t.current_event_id = e.id WHERE e.release_id = @demo_release;
+UPDATE forum_messages m JOIN forum_publication_event e ON e.message_id = m.id
+SET m.current_event_id = e.id WHERE e.release_id = @demo_release;
+COMMIT;

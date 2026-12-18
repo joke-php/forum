@@ -8,6 +8,9 @@ use Vasoft\Joke\Auth\AuthService;
 use Vasoft\Joke\Auth\Rights\RightsChecker;
 use Vasoft\Joke\Contract\Auth\UserInterface;
 use Vasoft\Joke\Forum\Auth\ForumUserRepository;
+use Vasoft\Joke\Forum\Legal\Actor;
+use Vasoft\Joke\Forum\Legal\DocumentCatalog;
+use Vasoft\Joke\Forum\Legal\PublicationKey;
 use Vasoft\Joke\Forum\Repository\MessageRepository;
 use Vasoft\Joke\Forum\Repository\TopicRepository;
 use Vasoft\Joke\Http\Response\Html\PageBuilder;
@@ -15,7 +18,6 @@ use Vasoft\Joke\Templator\Component\BaseComponent;
 
 class ForumTopicComponent extends BaseComponent
 {
-    private ?int $sectionId = null;
     private int $page = 1;
     private int $perPage = 10;
     /**
@@ -31,6 +33,7 @@ class ForumTopicComponent extends BaseComponent
         private readonly TopicRepository $topicRepo,
         private readonly ForumUserRepository $forumUserRepo,
         private readonly RightsChecker $rightsChecker,
+        private readonly DocumentCatalog $catalog,
         AuthService $authService,
     ) {
         $this->user = $authService->getUser();
@@ -91,13 +94,15 @@ class ForumTopicComponent extends BaseComponent
         }
         $authors = $this->forumUserRepo->fillUserByIds($authors);
 
-        $deleted  = [
-            'nickname' => '[Удаленный]',
-            'blocked' => false,
-            // @todo получать из роута
-            'avatar' => '/avatar/' . urlencode('!!'),
-        ];
-
+        $deleted = ['nickname' => '[Удаленный]', 'avatar' => ''];
+        $release = [];
+        if ($this->user->authorized && !$this->user->data->getBool('restricted', true)) {
+            try {
+                $release = $this->catalog->current();
+            } catch (\Throwable) {
+                // Сбой архива не должен препятствовать гостевому чтению.
+            }
+        }
         $items = [];
         $lastDate = null;
         foreach ($messages as $topic) {
@@ -105,18 +110,21 @@ class ForumTopicComponent extends BaseComponent
             $items[] = [
                 'id' => $topic['id'],
                 'new' => false,
-                'content' => nl2br($topic['content'] ?? ''),
-                'admin_note' => nl2br($topic['admin_note'] ?? ''),
+                'event_id' => $topic['current_event_id'],
+                'edit_key' => $release && $this->userCan('message.manage') ? PublicationKey::generate() : '',
+                'content' => nl2br(htmlspecialchars($topic['content'], ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8')),
                 'author' => null === $topic['user_id'] || !isset($authors[$topic['user_id']]) ? $deleted : $authors[$topic['user_id']],
                 'created' => $lastDate->format('Y-m-d H:i'),
                 'isUnread' => $this->user->authorized && 1 === $topic['is_unread'],
             ];
         }
-        if ($this->user->authorized && null !== $lastDate) {
-            $this->topicRepo->markRead($this->topicId, $this->user->id, $lastDate);
+        if ($this->user->authorized && !$this->user->data->getBool('restricted', true) && null !== $lastDate) {
+            $this->topicRepo->markRead($this->topicId, Actor::from($this->user), $lastDate);
         }
 
         return [
+            'release' => $release,
+            'create_key' => $release ? PublicationKey::generate() : '',
             'topicPagerConfig' => [
                 'count' => $this->messageCount,
                 'page' => $this->page,
@@ -125,8 +133,8 @@ class ForumTopicComponent extends BaseComponent
             'topicId' => $this->topicId,
             'items' => $items,
             'canUserManage' => $this->userCan('user.manage'),
-            'canManage' => $this->userCan('message.manage'),
-            'hasNewMessageButton' => $this->userCan('message.add'),
+            'canManage' => [] !== $release && $this->userCan('message.manage'),
+            'hasNewMessageButton' => [] !== $release && $this->userCan('message.add'),
         ];
     }
 

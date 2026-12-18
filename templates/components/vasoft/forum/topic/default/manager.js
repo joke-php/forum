@@ -53,6 +53,7 @@
         form.appendChild(messageIdInput);
         form.appendChild(csrf);
         buttons.appendChild(btn);
+        form.appendChild(document.getElementById('forum-publication-notice').content.cloneNode(true));
         form.appendChild(buttons);
         formBox.appendChild(form);
         mainInput.focus();
@@ -98,6 +99,7 @@
                 return;
             }
             try {
+                const action = document.getElementById('message' + messageId).querySelector('.jf-adm-message-edit').dataset;
                 const response = await fetch('/message', {
                     method: 'PUT',
                     headers: {
@@ -106,9 +108,12 @@
                         'Content-Type': 'application/json',
                     },
                     body: JSON.stringify({
+                        request_key: action.key,
+                        release_id: action.release,
+                        expected_event_id: action.event,
                         message: textarea.value,
                         messageId: messageId,
-                        note: noteTextarea.value
+                        note: noteTextarea.value || null
                     }),
                 });
 

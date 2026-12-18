@@ -23,14 +23,16 @@ class Breadcrumb implements MenuInterface
 
         return $this;
     }
+
     private function show(): bool
     {
         return count($this->items) > 1;
     }
+
     public function getContext(): array
     {
         return [
-            'show' => $this->show()
+            'show' => $this->show(),
         ];
     }
 

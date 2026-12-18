@@ -154,6 +154,21 @@ main {
     padding-right: 16px;
 }
 
+.forum-document {
+    max-width: 76ch;
+    overflow-wrap: anywhere;
+}
+
+.forum-document__version {
+    display: block;
+    margin-bottom: 16px;
+    color: var(--color-text-secondary);
+}
+
+.forum-document__body {
+    white-space: pre-wrap;
+}
+
 .icon {
     width: 20px;
     height: 20px;

@@ -41,6 +41,7 @@
         btn.className = 'btn btn_primary';
         form.appendChild(subject);
         buttons.appendChild(btn);
+        form.appendChild(document.getElementById('forum-publication-notice').content.cloneNode(true));
         form.appendChild(buttons);
         formBox.appendChild(form);
         subject.focus();
@@ -83,6 +84,7 @@
             }
 
             try {
+                const action = document.getElementById('topic' + topicId).querySelector('.jf-adm-topic-edit').dataset;
                 const response = await fetch('/topic/' + topicId, {
                     method: 'PUT',
                     headers: {
@@ -91,6 +93,9 @@
                         'Content-Type': 'application/json',
                     },
                     body: JSON.stringify({
+                        request_key: action.key,
+                        release_id: action.release,
+                        expected_event_id: action.event,
                         subject: subjectInput.value,
                     }),
                 });

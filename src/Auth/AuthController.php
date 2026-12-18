@@ -4,23 +4,17 @@ declare(strict_types=1);
 
 namespace Vasoft\Joke\Forum\Auth;
 
-use Random\RandomException;
 use Vasoft\Joke\Auth\AuthService;
-use Vasoft\Joke\Config\Environment;
-use Vasoft\Joke\Config\Exceptions\ConfigException;
 use Vasoft\Joke\Container\Exceptions\ContainerException;
 use Vasoft\Joke\Container\Exceptions\ParameterResolveException;
 use Vasoft\Joke\Container\Exceptions\ServiceNotFoundException;
 use Vasoft\Joke\Container\ServiceContainer;
-use Vasoft\Joke\Contract\Mail\TransportInterface;
-use Vasoft\Joke\Db\Sql\ConnectionManager;
-use Vasoft\Joke\Db\Sql\Exceptions\ConnectionException;
-use Vasoft\Joke\Db\Sql\Exceptions\QueryException;
-use Vasoft\Joke\Db\Sql\Exceptions\TransactionException;
 use Vasoft\Joke\Exceptions\ConversionException;
-use Vasoft\Joke\Forum\Auth\Base\ConsentRepository;
 use Vasoft\Joke\Forum\Auth\Base\CookieAuthenticator;
 use Vasoft\Joke\Forum\Auth\Base\SessionAuthenticator;
+use Vasoft\Joke\Forum\Legal\DocumentCatalog;
+use Vasoft\Joke\Forum\Legal\FormKey;
+use Vasoft\Joke\Forum\Legal\RegistrationService;
 use Vasoft\Joke\Http\Csrf\CsrfTokenManager;
 use Vasoft\Joke\Http\HttpRequest;
 use Vasoft\Joke\Http\Response\JsonResponse;
@@ -28,174 +22,123 @@ use Vasoft\Joke\Http\Response\RedirectResponse;
 use Vasoft\Joke\Http\Response\Response;
 use Vasoft\Joke\Http\Response\ResponseBuilder;
 use Vasoft\Joke\Http\Response\ResponseStatus;
-use Vasoft\Joke\Mail\Address;
-use Vasoft\Joke\Mail\Email;
-use Vasoft\Joke\Mail\MailException;
 use Vasoft\Joke\Templator\TemplatedResponse;
+use Vasoft\Joke\Forum\Legal\DeliveryService;
 
-/**
- * Контроллер аутентификации пользователей.
- *
- * Обрабатывает запросы на регистрацию новых пользователей, включая валидацию данных,
- * создание учетной записи, сохранение согласия и отправку подтверждающего письма.
- */
 class AuthController
 {
-    public function __construct(private readonly CsrfTokenManager $tokenManager) { }
+    public function __construct(private readonly CsrfTokenManager $tokenManager, private readonly DocumentCatalog $catalog) {}
 
-    /**
-     * Генерирует случайную часть пароля из 4 символов.
-     *
-     * Использует криптографически стойкий генератор случайных чисел
-     * для создания подстроки из буквенно-цифровых символов.
-     *
-     * @return string Случайная строка из 4 символов
-     *
-     * @throws RandomException При ошибке генерации случайного числа
-     *
-     * @todo Перенести в PasswordHasher
-     */
-    private function getPasswordPart(): string
+    public function register(HttpRequest $request, ResponseBuilder $builder, RegistrationService $service): Response
     {
-        $characters = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
-        $password = '';
-        $max = strlen($characters) - 1;
+        $email = $nickname = '';
 
-        for ($i = 0; $i < 4; ++$i) {
-            $password .= $characters[random_int(0, $max)];
+        try {
+            $input = FormKey::parse(
+                (string) file_get_contents('php://input'),
+                ['csrf_token', 'email', 'nickname', 'request_key', 'release_id', 'accept_rules', 'grant_account'],
+            );
+            $email = $input['email'] ?? '';
+            $nickname = $input['nickname'] ?? '';
+            $form = FormKey::check($request, 'register', $input);
+            $service->register($email, $nickname, $form, array_intersect_key($input, array_flip(['accept_rules', 'grant_account'])));
+        } catch (\Throwable $e) {
+            $message = match ($e instanceof \DomainException ? $e->getMessage() : '') {
+                'decision_required','invalid_decision' => 'Отдельно подтвердите правила и согласие.',
+                'release_changed' => 'Документы изменились. Прочитайте новые редакции.',
+                'request_expired' => 'Форма устарела. Повторите отправку.',
+                'already_processed' => 'Эта форма уже обработана.',
+                default => 'Регистрация не выполнена. Проверьте адрес и ник или повторите позже.',
+            };
+            $page = $this->registrationPage($builder, $request, [$message], $email, $nickname);
+            $duplicate = $e->getPrevious() instanceof \PDOException && ($e->getPrevious()->errorInfo[1] ?? null) === 1062;
+
+            return $page->setStatus($duplicate || $e instanceof \DomainException ? ResponseStatus::BAD_REQUEST : ResponseStatus::INTERNAL_SERVER_ERROR);
         }
+        $request->session->set('forum_registration_success', '1');
 
-        return $password;
+        return new RedirectResponse($builder->makeDefault()->cookies, '/user/register', ResponseStatus::SEE_OTHER);
     }
 
-    /**
-     * Генерирует случайный пароль формата XXXX-XXXX-XXXX.
-     *
-     * Создает пароль из трех частей по 4 символа, разделенных дефисом.
-     *
-     * @return string Сгенерированный пароль
-     *
-     * @throws RandomException При ошибке генерации случайного числа
-     *
-     * @todo Перенести в PasswordHasher
-     */
-    private function getPassword(): string
+    public function document(string $code, ResponseBuilder $builder, HttpRequest $request): TemplatedResponse
     {
-        return implode('-', [
-            $this->getPasswordPart(),
-            $this->getPasswordPart(),
-            $this->getPasswordPart(),
-        ]);
-    }
+        /** @var TemplatedResponse $response */
+        $response = $builder->makeDefault();
+        $response->headers->set('Cache-Control', 'private, no-store');
+        $response->builder->addMeta('csrf-token', $this->tokenManager->getServerToken($request));
+        $document = [];
+        $error = '';
 
-    /**
-     * Обрабатывает регистрацию нового пользователя.
-     *
-     * Выполняет валидацию входных данных (email и nickname), проверяет уникальность,
-     * генерирует временный пароль, создает запись пользователя, сохраняет согласие
-     * и отправляет письмо с данными для входа. Все операции выполняются в транзакции.
-     *
-     * @param HttpRequest         $request           HTTP-запрос с данными формы
-     * @param ResponseBuilder     $builder           Билдер ответов
-     * @param ConnectionManager   $connections       Менеджер подключений к БД
-     * @param ForumUserRepository $repository        Репозиторий пользователей форума
-     * @param TransportInterface  $emailTransport    Транспорт для отправки email
-     * @param Environment         $env               Окружение с конфигурацией
-     * @param ConsentRepository   $consentRepository Репозиторий согласий
-     *
-     * @return Response Страница регистрации или перенаправление
-     *
-     * @throws ConfigException           При ошибках конфигурации
-     * @throws ConnectionException       При ошибках соединения с БД
-     * @throws ContainerException        При ошибках контейнера
-     * @throws ConversionException       При ошибках преобразования типов
-     * @throws MailException             При ошибках отправки email
-     * @throws ParameterResolveException При ошибках связывания параметров
-     * @throws QueryException            При ошибках выполнения запросов
-     * @throws RandomException           Ошибка генерации пароля
-     * @throws ServiceNotFoundException  При отсутствии сервиса в контейнере
-     * @throws TransactionException      При ошибках транзакции
-     *
-     * @todo Шаблоны писем
-     * @todo реализовать систему валидаторов и нормализаторов
-     */
-    public function register(
-        HttpRequest $request,
-        ResponseBuilder $builder,
-        ConnectionManager $connections,
-        ForumUserRepository $repository,
-        TransportInterface $emailTransport,
-        Environment $env,
-        ConsentRepository $consentRepository,
-    ): Response {
-        /** @todo реализовать систему валидаторов и нормализаторов */
-        $email = trim(strip_tags($request->post->getString('email', '')));
-        $nickname = trim(strip_tags($request->post->getString('nickname', '')));
-        $errors = [];
-        if (empty($email) || empty($nickname)) {
-            $errors[] = 'Все поля обязательны';
-        } elseif (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
-            $errors[] = 'Введен не корректны адрес электронной почты';
-        }
-
-        $user = $repository->getByNicknameOrEmail($email, $nickname);
-        if (null !== $user) {
-            $errors[] = 'Пользователь с таким именем или ником существует';
-        }
-        if ([] === $errors) {
-            $connection = $connections->connection();
-            $connection->beginTransaction();
-
-            /** @var JsonResponse $response */
-            try {
-                $password = $this->getPassword();
-                $userId = $repository->add($email, $password, $nickname);
-                if ($userId > 0) {
-                    $consentRepository->add(
-                        $request->server->getClientIp(),
-                        $request->getPath(),
-                        'register',
-                        $userId,
-                    );
-                    $emailMessage = new Email(
-                        from: new Address($env->getOrFail('FORUM_EMAIL_FROM', 'Не задан Email отправителя')),
-                        to: [new Address($email)],
-                        subject: 'Подтверждение регистрации',
-                        html: <<<HTML
-                            <h1>Добро пожаловать на форум</h1>
-                            <p>Ваш пароль: <b>{$password}</b></p>
-                            <p>После авторизации вы можете изменить пароль в личном кабинете.</p>
-                            <p>Авторизуясь на сайте вы подтверждаете согласие с правилами форума.</p>
-                            HTML,
-                    );
-                    $emailTransport->send($emailMessage);
-                } else {
-                    $errors[] = 'Не удалось создать пользователя';
-                }
-                $connection->commit();
-                if ($userId > 0) {
-                    $request->session->set('forum_registration_success', '1');
-                    return new RedirectResponse(
-                        $builder->makeDefault()->cookies,
-                        '/user/register',
-                        ResponseStatus::SEE_OTHER,
-                    );
-                }
-            } catch (\Exception $e) {
-                if ($connection->transactionLevel > 0) {
-                    $connection->rollBack();
-                }
-
-                throw $e;
+        try {
+            if (in_array($code, ['rules', 'consent', 'privacy'], true)) {
+                $code = $this->catalog->current()[$code . '_code'];
             }
+            $document = $this->catalog->byCode($code);
+        } catch (\DomainException) {
+            $response->setStatus(ResponseStatus::NOT_FOUND);
+            $error = 'Документ не найден. Проверьте ссылку.';
+        } catch (\Throwable) {
+            $response->setStatus(ResponseStatus::INTERNAL_SERVER_ERROR);
+            $error = 'Документ временно недоступен. Попробуйте открыть его позже.';
         }
-        return $this->registrationPage($builder, $request, $errors, $email, $nickname);
+        $response->builder->setTitle($document['title'] ?? 'Документ недоступен');
+
+        return $response->show('pages/forum-document.php', [
+            'document' => $document,
+            'error' => $error,
+            'notFirstLevel' => true,
+            'userMenuConfig' => ['id' => 'user'],
+            'sectionMenuConfig' => ['id' => 'sections'],
+            'breadcrumbConfig' => ['id' => 'breadcrumb'],
+        ], 0);
+    }
+
+    public function activationForm(ResponseBuilder $builder, HttpRequest $request): Response
+    {
+        $success = '1' === $request->session->getString('forum_activation_success', '');
+        $request->session->unset('forum_activation_success');
+
+        return $this->activationPage($builder, $request, $success);
+    }
+
+    private function activationPage(ResponseBuilder $builder, HttpRequest $request, bool $success, bool $error = false): TemplatedResponse
+    {
+        /** @var TemplatedResponse $response */
+        $response = $builder->makeDefault();
+        $response->headers->set('Cache-Control', 'private, no-store');
+        $response->builder->setTitle($success ? 'Аккаунт активирован' : 'Установка пароля');
+        $response->builder->addMeta('csrf-token', $this->tokenManager->getServerToken($request));
+
+        return $response->show('pages/forum-activate.php', [
+            'success' => $success,
+            'error' => $error,
+            'notFirstLevel' => true,
+            'userMenuConfig' => ['id' => 'user'],
+            'sectionMenuConfig' => ['id' => 'sections'],
+            'breadcrumbConfig' => ['id' => 'breadcrumb'],
+        ], 0);
+    }
+
+    public function activate(HttpRequest $request, ResponseBuilder $builder, DeliveryService $delivery): Response
+    {
+        try {
+            $input = FormKey::parse((string) file_get_contents('php://input'), ['password', 'token', 'csrf_token']);
+            $delivery->activate($input['token'] ?? '', $input['password'] ?? '');
+        } catch (\Throwable) {
+            return $this->activationPage($builder, $request, false, true)->setStatus(ResponseStatus::BAD_REQUEST);
+        }
+        $request->session->set('forum_activation_success', '1');
+        $response = new RedirectResponse($builder->makeDefault()->cookies, '/user/activate', ResponseStatus::SEE_OTHER);
+        $response->headers->set('Cache-Control', 'private, no-store');
+
+        return $response;
     }
 
     public function registerForm(ResponseBuilder $builder, HttpRequest $request): TemplatedResponse
     {
-        $success = $request->session->getString('forum_registration_success', '') === '1';
+        $success = '1' === $request->session->getString('forum_registration_success', '');
         $request->session->unset('forum_registration_success');
+
         return $this->registrationPage($builder, $request, [], '', '', $success);
     }
 
@@ -207,10 +150,25 @@ class AuthController
         string $nickname,
         bool $success = false,
     ): TemplatedResponse {
+        /** @var TemplatedResponse $response */
         $response = $builder->makeDefault();
         $response->builder->setTitle('Регистрация нового пользователя');
         $response->builder->addMeta('csrf-token', $this->tokenManager->getServerToken($request));
+        $response->headers->set('Cache-Control', 'private, no-store');
+        $release = [];
+        if (!$success) {
+            try {
+                $release = $this->catalog->current();
+            } catch (\Throwable) {
+                $errors[] = 'Регистрация временно недоступна.';
+                $response->setStatus(ResponseStatus::INTERNAL_SERVER_ERROR);
+            }
+        }
+
         return $response->show('pages/forum-register.php', [
+            'release' => $release,
+            'notFirstLevel' => false,
+            'request_key' => $release ? FormKey::issue($request, 'register', (string) $release['id']) : '',
             'sectionMenuConfig' => ['id' => 'sections'],
             'userMenuConfig' => ['id' => 'user'],
             'breadcrumbConfig' => ['id' => 'breadcrumb'],
@@ -219,9 +177,10 @@ class AuthController
             'email' => $email,
             'nickname' => $nickname,
             'success' => $success,
-            'showForm' => !$success,
+            'showForm' => (bool) $release,
         ], 0);
     }
+
     public function profileForm(
         ResponseBuilder $builder,
         HttpRequest $request,
@@ -233,19 +192,20 @@ class AuthController
         $response->builder->setTitle('Профиль пользователя');
         $response->builder->addMeta('csrf-token', $this->tokenManager->getServerToken($request));
         $user = $authService->getUser();
-        $data = $repo->getUserData($user->id);
-        if ($data !== false) {
+        $userData = false;
+        $data = $user->id && !$user->data->getBool('restricted', true) ? $repo->getUserData((int) $user->id) : false;
+        if (false !== $data) {
             $userData = [
-              'nickname' => $data['nickname'],
-              'email' => $data['email'],
-              'status' => 'Активен',
+                'nickname' => $data['nickname'],
+                'email' => $data['email'],
+                'status' => 'Активен',
             ];
             if (!empty($data['blocked_to'])) {
                 $blockedTo = \DateTime::createFromFormat('Y-m-d H:i:s', $data['blocked_to']);
                 $now = new \DateTime();
 
-                if ($blockedTo !== false && $blockedTo > $now) {
-                    $userData['status'] = 'Заблокирован до '.$blockedTo->format('d.m.Y H:i');
+                if (false !== $blockedTo && $blockedTo > $now) {
+                    $userData['status'] = 'Заблокирован до ' . $blockedTo->format('d.m.Y H:i');
                 }
             }
         }
@@ -260,12 +220,13 @@ class AuthController
                 'categories' => [], // Data::getCategories(),
                 'message' => '',
                 'errors' => [],
-                'userExists' => $userData !== false,
+                'userExists' => false !== $userData,
                 'user' => $userData,
             ],
             0, // ttl: без кэша, удобно на время разработки
         );
     }
+
     public function passwordForm(
         ResponseBuilder $builder,
         HttpRequest $request,
@@ -301,6 +262,7 @@ class AuthController
         $cookieAuthenticator->revokeCurrent($response);
         $request->session->set(SessionAuthenticator::VAR_USER_DATA, '');
         $request->session->unset(SessionAuthenticator::VAR_AUTH_VERSION);
+        $request->session->unset('legal_forms');
         $csrfTokenManager->reset($request, $response);
 
         return $response;
@@ -334,7 +296,7 @@ class AuthController
         LoginAttemptLimiter $attempts,
     ): JsonResponse {
         $email = trim(strip_tags($request->post->getString('login', '')));
-        $password = trim(strip_tags($request->post->getString('password', '')));
+        $password = $request->post->getString('password', '');
         $remember = trim(strip_tags($request->post->getString('remember', '')));
         /** @var JsonResponse $response */
         $response = $builder->buildResponse(JsonResponse::class);
@@ -354,6 +316,9 @@ class AuthController
             } elseif (null === $user) {
                 $errors[] = 'Пользователь с таким именем и паролем не существует';
             } else {
+                if (!$request->session->isStarted() || !session_regenerate_id(true)) {
+                    throw new \RuntimeException('Не удалось обновить сессию');
+                }
                 $request->session->set(SessionAuthenticator::VAR_USER_DATA, $user->id);
                 $authVersion = $user->data->getInt('auth_version', 0);
                 $request->session->set(SessionAuthenticator::VAR_AUTH_VERSION, $authVersion);
@@ -362,10 +327,8 @@ class AuthController
                     $authenticator = $container->make(CookieAuthenticator::class);
                     $authenticator->save($user, $response, $authVersion);
                 }
-                if ('' === $user->data->getString('last_visit', '')) {
-                    // @todo Подтверждение соглашений
-                    $userRepo->setVisit($user);
-                }
+                $user->data->set('authenticated_auth_version', $authVersion);
+                $userRepo->setVisit($user);
             }
         }
 
@@ -422,7 +385,7 @@ class AuthController
         }
         $response->setBody([
             'success' => [] === $errors,
-            'message' => $message === '' ? implode('<br>',$errors) : $message,
+            'message' => '' === $message ? implode('<br>', $errors) : $message,
         ]);
 
         return $response;

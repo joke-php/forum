@@ -22,9 +22,10 @@ class SectionRepository
     {
         $result = $this->connection->query(
             <<<'SQL'
-                    SELECT s1.id, s1.name, s1.slug, s1.description, s2.name AS parent_name, s2.slug AS parent_slug  FROM forum_section s1
-                                                LEFT JOIN forum_section s2 ON s2.id = s1.parent_id
-                    WHERE s1.slug = :sub_slug AND s2.slug = :section_slug LIMIT 1
+                SELECT s1.id, s1.name, s1.slug, s1.description, s2.name AS parent_name, s2.slug AS parent_slug
+                        FROM forum_section s1
+                        LEFT JOIN forum_section s2 ON s2.id = s1.parent_id
+                        WHERE s1.slug = :sub_slug AND s2.slug = :section_slug LIMIT 1
                 SQL,
             ['sub_slug' => $sub, 'section_slug' => $section],
         );
@@ -135,17 +136,17 @@ class SectionRepository
             if ($parentId > 0) {
                 $result = $this->connection->execute(
                     <<<'SQL'
-                    INSERT INTO forum_section ( parent_id, name, slug, description)
-                    VALUES (:parent_id, :name, :slug, :description);
-                    SQL,
+                        INSERT INTO forum_section ( parent_id, name, slug, description)
+                        VALUES (:parent_id, :name, :slug, :description);
+                        SQL,
                     ['parent_id' => $parentId, 'name' => $name, 'slug' => $slug, 'description' => $description],
                 );
             } else {
                 $result = $this->connection->execute(
                     <<<'SQL'
-                    INSERT INTO forum_section (name, slug, description)
-                    VALUES (:name, :slug, :description);
-                    SQL,
+                        INSERT INTO forum_section (name, slug, description)
+                        VALUES (:name, :slug, :description);
+                        SQL,
                     ['name' => $name, 'slug' => $slug, 'description' => $description],
                 );
             }

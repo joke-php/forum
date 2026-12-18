@@ -98,6 +98,7 @@ class SectionMenu implements MenuInterface
     {
         return [];
     }
+
     public function onRender(PageBuilder $pageBuilder): void
     {
         // TODO: Implement onRender() method.

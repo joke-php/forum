@@ -36,7 +36,7 @@ class UserMenu implements MenuInterface
     protected function get(): array
     {
         if ($this->user->authorized) {
-            // @todo Маршруты из маршрутизатора
+            /** @todo Маршруты из маршрутизатора */
             $items = [
                 new MenuItem('/user/profile', 'Профиль'),
                 new MenuItem('/user/pass', 'Изменить пароль'),

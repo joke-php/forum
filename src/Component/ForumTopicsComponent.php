@@ -8,6 +8,8 @@ use Vasoft\Joke\Auth\AuthService;
 use Vasoft\Joke\Auth\Rights\RightsChecker;
 use Vasoft\Joke\Contract\Auth\UserInterface;
 use Vasoft\Joke\Forum\Auth\ForumUserRepository;
+use Vasoft\Joke\Forum\Legal\DocumentCatalog;
+use Vasoft\Joke\Forum\Legal\PublicationKey;
 use Vasoft\Joke\Forum\Repository\SectionRepository;
 use Vasoft\Joke\Forum\Repository\TopicRepository;
 use Vasoft\Joke\Http\Response\Html\PageBuilder;
@@ -33,6 +35,7 @@ class ForumTopicsComponent extends BaseComponent
         private readonly ForumUserRepository $forumUserRepo,
         private readonly SectionRepository $sectionRepo,
         private readonly RightsChecker $rightsChecker,
+        private readonly DocumentCatalog $catalog,
         AuthService $authService,
     ) {
         $this->user = $authService->getUser();
@@ -85,7 +88,7 @@ class ForumTopicsComponent extends BaseComponent
     {
         $count = $this->topicRepo->getCount($this->sectionId);
         $offset = ($this->page - 1) * $this->perPage;
-        $topics = $this->topicRepo->getPage($this->sectionId, $offset, $this->perPage, $this->user->id);
+        $topics = $this->topicRepo->getPage($this->sectionId, $offset, $this->perPage, $this->user->data->getBool('restricted', true) ? null : (int) $this->user->id);
         $authors = [];
         foreach ($topics as $topic) {
             if (null !== $topic['user_id']) {
@@ -96,6 +99,14 @@ class ForumTopicsComponent extends BaseComponent
         $sections = $this->sectionRepo->getSectionIndex();
         $section = $this->sectionId > 0 ? $this->sectionRepo->getSectionInfoById($this->sectionId, ['description', 'parent_id']) : [];
 
+        $release = [];
+        if ($this->user->authorized && !$this->user->data->getBool('restricted', true)) {
+            try {
+                $release = $this->catalog->current();
+            } catch (\Throwable) {
+                // Сбой архива не должен препятствовать гостевому чтению.
+            }
+        }
         $items = [];
         foreach ($topics as $topic) {
             $date = \DateTime::createFromFormat('Y-m-d H:i:s', $topic['updated_at']);
@@ -107,20 +118,24 @@ class ForumTopicsComponent extends BaseComponent
             $items[] = [
                 'id' => $topic['id'],
                 'new' => false,
+                'event_id' => $topic['current_event_id'],
+                'edit_key' => $release && $this->userCan('topic.manage') ? PublicationKey::generate() : '',
                 'name' => $topic['name'],
-                'author' => null === $topic['user_id'] || !isset($authors[$topic['user_id']]) ? ['nickname' => '[Удаленный]', 'blocked' => false] : $authors[$topic['user_id']],
+                'author' => null === $topic['user_id'] || !isset($authors[$topic['user_id']]) ? ['nickname' => '[Удаленный]'] : $authors[$topic['user_id']],
                 'updated' => $date->format('Y-m-d H:i'),
                 'isUnread' => $topic['isUnread'],
-                'messages' => $topic['messages'] - 1,
+                'messages' => max(0, $topic['messages'] - 1),
                 'url' => $sections[$sectionId]['url'] . '/' . $topic['id'],
             ];
         }
 
-        $hasNewTopicButton = $this->isSubsection && $this->userCan('topic.add');
+        $hasNewTopicButton = [] !== $release && $this->isSubsection && $this->userCan('topic.add');
         $hasNewSubButton = !$this->isSubsection && $this->userCan('section.add');
         $manager = $this->sectionId > 0 && $this->userCan('section.manage');
 
         return [
+            'release' => $release,
+            'create_key' => $release ? PublicationKey::generate() : '',
             'topicPagerConfig' => [
                 'count' => $count,
                 'page' => $this->page,
@@ -129,13 +144,13 @@ class ForumTopicsComponent extends BaseComponent
             'manager' => $manager,
             'description' => $section['description'] ?? '',
             'hasDescription' => isset($section['description']) && '' !== $section['description'],
-            'canManageTopic' => $this->userCan('topic.manage'),
+            'canManageTopic' => [] !== $release && $this->userCan('topic.manage'),
             'hasNewTopicButton' => $hasNewTopicButton,
             'hasNewSubButton' => $hasNewSubButton,
             'hasToolbar' => $hasNewTopicButton || $hasNewSubButton || $manager,
             'sectionId' => $this->sectionId,
             'items' => $items,
-            'parentId' => (int) $section['parent_id'],
+            'parentId' => (int) ($section['parent_id'] ?? 0),
         ];
     }
 

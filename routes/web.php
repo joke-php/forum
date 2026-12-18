@@ -13,8 +13,7 @@ use Vasoft\Joke\Forum\ForumAvatarController;
 use Vasoft\Joke\Forum\PublicationQuotaMiddleware;
 use Vasoft\Joke\Forum\PublicationRateLimiterMiddleware;
 use Vasoft\Joke\Http\HttpRequest;
-use Vasoft\Joke\Http\RateLimiter\Identifier\IpIdentifier;
-use Vasoft\Joke\Http\RateLimiter\Identifier\IpWithUserAgentIdentifier;
+use Vasoft\Joke\Forum\Legal\ClientIp;
 use Vasoft\Joke\Http\RateLimiter\RateLimiterConfig;
 use Vasoft\Joke\Http\RateLimiter\RateLimiterMiddleware;
 use Vasoft\Joke\Http\Response\JsonResponse;
@@ -24,7 +23,7 @@ use Vasoft\Joke\Middleware\StdMiddleware;
 use Vasoft\Joke\Routing\Router;
 use Vasoft\Joke\Support\FileSystem;
 
-// @todo временное решение для удобства
+/** @todo временное решение для удобства */
 $controllerClass = require dirname(__DIR__) . '/bootstrap/forum-controller.php';
 
 $managerMiddleware = static fn(
@@ -81,12 +80,12 @@ $rateLimiterMiddleware = static fn(
     ?ClientIdentifierInterface $identifier = null,
 ) => new RateLimiterMiddleware(
     $storage,
-    new readonly class($name, $identifier ?? new IpWithUserAgentIdentifier()) implements ClientIdentifierInterface {
+    new readonly class ($name, $identifier ?? new ClientIp()) implements ClientIdentifierInterface {
         public function __construct(private string $name, private ClientIdentifierInterface $identifier) {}
 
         public function identify(HttpRequest $request): string
         {
-            $clientId = $this->identifier->identify($request) ?? 'ip:' . $request->server->getClientIp();
+            $clientId = $this->identifier->identify($request) ?? 'ip:invalid';
 
             return $clientId . '#' . $this->name;
         }
@@ -94,7 +93,7 @@ $rateLimiterMiddleware = static fn(
     $config,
     $builder,
     limit: $limit,
-    window: $window
+    window: $window,
 );
 $rateLimiterUserMiddleware = static fn(
     StorageInterface $storage,
@@ -106,14 +105,14 @@ $rateLimiterUserMiddleware = static fn(
     int $window,
 ) => new PublicationRateLimiterMiddleware(
     $storage,
-    new readonly class($authService, $name) implements ClientIdentifierInterface {
+    new readonly class ($authService, $name) implements ClientIdentifierInterface {
         public function __construct(private AuthService $authService, private string $name) {}
 
         public function identify(HttpRequest $request): ?string
         {
             $user = $this->authService->getUser();
 
-            return $user->authorized && $user->id !== null
+            return $user->authorized && null !== $user->id
                 ? $this->name . ':user:' . $user->id
                 : null;
         }
@@ -142,9 +141,8 @@ $router->get(
         $builder,
         'avatar',
         100,
-        30
-    ), StdMiddleware::RATE_LIMITER->value)
-;
+        30,
+    ), StdMiddleware::RATE_LIMITER->value);
 $router->post('/message', [$controllerClass, 'addMessage'])
     ->setDefaultResponseClass(JsonResponse::class)
     ->addMiddleware(
@@ -172,7 +170,7 @@ $router->post('/message', [$controllerClass, 'addMessage'])
         $authService,
         'message.add',
         2,
-        60
+        60,
     ), StdMiddleware::RATE_LIMITER->value)
     ->addMiddleware(static fn(
         FileSystem $files,
@@ -186,8 +184,7 @@ $router->post('/message', [$controllerClass, 'addMessage'])
         $builder,
         'message.add.monthly',
         100,
-    ), StdMiddleware::RATE_LIMITER->value.'_monthly')
-;
+    ), StdMiddleware::RATE_LIMITER->value . '_monthly');
 $router->put('/message', [$controllerClass, 'updateMessage'])
     ->setDefaultResponseClass(JsonResponse::class)
     ->addMiddleware($managerMiddleware);
@@ -222,7 +219,7 @@ $router->post('/topic', [$controllerClass, 'addTopic'])
         $authService,
         'topic.add',
         2,
-        60
+        60,
     ), StdMiddleware::RATE_LIMITER->value)
     ->addMiddleware(static fn(
         FileSystem $files,
@@ -236,7 +233,7 @@ $router->post('/topic', [$controllerClass, 'addTopic'])
         $builder,
         'topic.add.monthly',
         10,
-    ), StdMiddleware::RATE_LIMITER->value.'_monthly');
+    ), StdMiddleware::RATE_LIMITER->value . '_monthly');
 
 $router->put('/topic/{topicId:int}', [$controllerClass, 'updateTopic'])
     ->setDefaultResponseClass(JsonResponse::class)
@@ -261,6 +258,21 @@ $router->delete('/ban/{id:int}', [$controllerClass, 'unban'])
     ->setDefaultResponseClass(JsonResponse::class)
     ->addMiddleware($managerUserMiddleware);
 
+$router->get('/legal/{code}', [AuthController::class, 'document']);
+$router->get('/user/activate', [AuthController::class, 'activationForm']);
+$router->post('/user/activate', [AuthController::class, 'activate'])
+    ->addMiddleware(static fn(
+        StorageInterface $storage,
+        RateLimiterConfig $config,
+        ResponseBuilder $builder,
+    ) => $rateLimiterMiddleware(
+        $storage,
+        $config,
+        $builder,
+        'activate',
+        5,
+        600,
+    ), StdMiddleware::RATE_LIMITER->value);
 $router->get('/user/register', [AuthController::class, 'registerForm']);
 $router->post('/user/register', [AuthController::class, 'register'])
     ->addMiddleware(static fn(
@@ -273,7 +285,7 @@ $router->post('/user/register', [AuthController::class, 'register'])
         $builder,
         'register',
         5,
-        600
+        600,
     ), StdMiddleware::RATE_LIMITER->value);
 $router->post('/user/login', [AuthController::class, 'auth'])
     ->addMiddleware(static fn(
@@ -287,7 +299,7 @@ $router->post('/user/login', [AuthController::class, 'auth'])
         'login',
         20,
         600,
-        new IpIdentifier(),
+        new ClientIp(false),
     ), StdMiddleware::RATE_LIMITER->value);
 
 $router->post('/user/logout', [AuthController::class, 'logout']);

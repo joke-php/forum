@@ -5,7 +5,7 @@
   "version": "0.0.1",
   "require": {
     "php": "^8.5",
-    "voral/joke": "dev-master as 2.0.1",
+    "voral/joke": "dev-master as 2.2.0",
     "joke-php/templator": "dev-master",
     "joke-php/avatar": "^1.3",
     "joke-php/db-sql": "dev-next"

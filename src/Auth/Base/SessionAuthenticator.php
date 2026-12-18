@@ -48,7 +48,7 @@ class SessionAuthenticator implements AuthenticatorInterface
     {
         try {
             $id = $this->request->session->getString(static::VAR_USER_DATA, '');
-            $authVersion = $this->request->session->getInt(static::VAR_AUTH_VERSION, 0);
+            $authVersion = $this->request->session->getInt(static::VAR_AUTH_VERSION, -1);
         } catch (ConversionException $e) {
             return null;
         }

@@ -59,7 +59,7 @@ class PagerComponent extends BaseComponent
                 'perPage' => $this->perPage,
                 'baseUrl' => $this->baseUrl,
                 'pageCount' => $pageCount,
-            ],true),
+            ], true),
         ];
     }
 }

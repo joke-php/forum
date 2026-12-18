@@ -9,8 +9,8 @@ use Vasoft\Joke\Config\Environment;
 use Vasoft\Joke\Config\Exceptions\UnknownConfigException;
 use Vasoft\Joke\Container\ServiceContainer;
 use Vasoft\Joke\Contract\Provider\ConfigurableServiceProviderInterface;
+use Vasoft\Joke\Db\Sql\ConnectionManager;
 use Vasoft\Joke\Forum\Auth\Base\AuthRepository;
-use Vasoft\Joke\Forum\Auth\Base\ConsentRepository;
 use Vasoft\Joke\Forum\Auth\Base\CookieAuthenticator;
 use Vasoft\Joke\Forum\Auth\ForumUserRepository;
 use Vasoft\Joke\Forum\Auth\LoginAttemptLimiter;
@@ -18,6 +18,15 @@ use Vasoft\Joke\Forum\Auth\PasswordHasher;
 use Vasoft\Joke\Forum\Component\ForumTopicComponent;
 use Vasoft\Joke\Forum\Component\ForumTopicsComponent;
 use Vasoft\Joke\Forum\Component\PagerComponent;
+use Vasoft\Joke\Forum\Legal\AccountLifecycle;
+use Vasoft\Joke\Forum\Legal\AgreementRepository;
+use Vasoft\Joke\Forum\Legal\AgreementService;
+use Vasoft\Joke\Forum\Legal\DeliveryService;
+use Vasoft\Joke\Forum\Legal\DocumentCatalog;
+use Vasoft\Joke\Forum\Legal\LegalRepository;
+use Vasoft\Joke\Forum\Legal\PublicationService;
+use Vasoft\Joke\Forum\Legal\RegistrationService;
+use Vasoft\Joke\Forum\Legal\RetentionService;
 use Vasoft\Joke\Forum\Menu\MenuComponent;
 use Vasoft\Joke\Forum\Menu\MenuConfig;
 use Vasoft\Joke\Forum\Menu\MenuManager;
@@ -55,7 +64,43 @@ class ForumProvider extends AbstractProvider implements ConfigurableServiceProvi
         $this->serviceContainer->registerSingleton(CookieAuthenticator::class, CookieAuthenticator::class);
 
         $this->serviceContainer->registerSingleton(AuthRepository::class, AuthRepository::class);
-        $this->serviceContainer->registerSingleton(ConsentRepository::class, ConsentRepository::class);
+        $container = $this->serviceContainer;
+        $container->registerSingleton(
+            LegalRepository::class,
+            static fn(ConnectionManager $manager) => new LegalRepository($manager->connection()),
+        );
+        $container->registerSingleton(DocumentCatalog::class, DocumentCatalog::class);
+        $container->registerSingleton(
+            AgreementRepository::class,
+            static fn(LegalRepository $repo, Environment $env) => new AgreementRepository($repo, (int) $env->getOrFail('FORUM_EVIDENCE_YEARS')),
+        );
+        $container->registerSingleton(AgreementService::class, AgreementService::class);
+        $container->registerSingleton(
+            RegistrationService::class,
+            static fn(LegalRepository $repo, DocumentCatalog $catalog, AgreementRepository $events, PasswordHasher $hasher, Environment $env) => new RegistrationService($repo, $catalog, $events, $hasher, (int) $env->getOrFail('FORUM_PENDING_HOURS')),
+        );
+        $container->registerSingleton(
+            DeliveryService::class,
+            static fn(LegalRepository $repo, PasswordHasher $hasher, Environment $env) => new DeliveryService(
+                $repo,
+                $hasher,
+                (string) $env->getOrFail('FORUM_ORIGIN'),
+                (int) $env->getOrFail('FORUM_LINK_MINUTES'),
+                (int) $env->getOrFail('FORUM_MAIL_ATTEMPTS'),
+            ),
+        );
+        $container->registerSingleton(
+            AccountLifecycle::class,
+            static fn(LegalRepository $repo, AgreementRepository $events, PasswordHasher $hasher, Environment $env) => new AccountLifecycle(
+                $repo,
+                $events,
+                $hasher,
+                (int) $env->getOrFail('FORUM_PURGE_DAYS'),
+                (int) $env->getOrFail('FORUM_WITHDRAWAL_DAYS'),
+            ),
+        );
+        $container->registerSingleton(RetentionService::class, RetentionService::class);
+        $container->registerSingleton(PublicationService::class, PublicationService::class);
 
         $this->serviceContainer->registerSingleton(ForumUserRepository::class, ForumUserRepository::class);
         $this->serviceContainer->registerSingleton(LoginAttemptLimiter::class, LoginAttemptLimiter::class);

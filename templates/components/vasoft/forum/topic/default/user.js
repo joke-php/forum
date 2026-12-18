@@ -46,6 +46,7 @@
         form.appendChild(topicInput);
         form.appendChild(csrf);
         buttons.appendChild(btn);
+        form.appendChild(document.getElementById('forum-publication-notice').content.cloneNode(true));
         form.appendChild(buttons);
         formBox.appendChild(form);
         textarea.focus();
@@ -92,13 +93,17 @@
             }
 
             try {
+                const action = document.querySelector('.jf-new-message').dataset;
+                const fields = new URLSearchParams(new FormData(form));
+                fields.set('request_key', action.key);
+                fields.set('release_id', action.release);
                 const response = await fetch('/message', {
                     method: 'POST',
                     headers: {
                         'X-Requested-With': 'XMLHttpRequest',
                         'X-CSRF-Token': JokeForum.getCsrfToken(),
                     },
-                    body: new FormData(form),
+                    body: fields,
                 });
 
                 if (!response.ok) {

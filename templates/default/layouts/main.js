@@ -37,6 +37,7 @@
             e.preventDefault();
             e.stopPropagation();
 
+            const goHome = document.querySelector('[data-login-home]') !== null;
             const form = document.createElement('form');
             form.classList.add('form');
             const messages = createEl('div', ['message', 'message_error']);
@@ -118,7 +119,11 @@
                     const result = await response.json();
 
                     if (result.errors.length === 0) {
-                        document.location.reload();
+                        if (goHome) {
+                            document.location.replace('/');
+                        } else {
+                            document.location.reload();
+                        }
                     } else {
                         showError(result.errors);
                     }

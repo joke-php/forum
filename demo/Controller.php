@@ -8,6 +8,9 @@ use Vasoft\Joke\Auth\AuthService;
 use Vasoft\Joke\Auth\Rights\RightsChecker;
 use Vasoft\Joke\Contract\Auth\UserInterface;
 use Vasoft\Joke\Forum\Auth\ForumUserRepository;
+use Vasoft\Joke\Forum\Legal\Actor;
+use Vasoft\Joke\Forum\Legal\PublicationKey;
+use Vasoft\Joke\Forum\Legal\PublicationService;
 use Vasoft\Joke\Forum\Menu\Breadcrumb;
 use Vasoft\Joke\Forum\Menu\MenuItem;
 use Vasoft\Joke\Forum\Menu\MenuManager;
@@ -17,23 +20,24 @@ use Vasoft\Joke\Forum\Repository\TopicRepository;
 use Vasoft\Joke\Http\Csrf\CsrfTokenManager;
 use Vasoft\Joke\Http\HttpRequest;
 use Vasoft\Joke\Http\Response\JsonResponse;
-use Vasoft\Joke\Http\Response\RedirectResponse;
 use Vasoft\Joke\Http\Response\ResponseBuilder;
 use Vasoft\Joke\Http\Response\ResponseStatus;
 use Vasoft\Joke\Templator\TemplatedResponse;
 
+/**
+ * Демонстрационный контроллер форума. Формирует страницы и обрабатывает запросы участников и модераторов.
+ * Маршруты и проверки доступа определены в routes/web.php.
+ */
 readonly class Controller
 {
-    private const int MIN_MESSAGE_LENGTH = 10;
-    private const int MAX_MESSAGE_LENGTH = 5000;
-    private const int MIN_SUBJECT_LENGTH = 10;
-    private const int MAX_SUBJECT_LENGTH = 255;
-
     private const int MIN_SECTION_NAME_LENGTH = 5;
     private const int MAX_SECTION_NAME_LENGTH = 100;
 
     private UserInterface $user;
 
+    /**
+     * Получает текущего пользователя из службы авторизации и сохраняет зависимости этого запроса.
+     */
     public function __construct(
         private CsrfTokenManager $tokenManager,
         private HttpRequest $request,
@@ -42,11 +46,17 @@ readonly class Controller
         private TopicRepository $topicRepo,
         private MessageRepository $messageRepo,
         private MenuManager $menuManager,
+        private PublicationService $publications,
         AuthService $authService,
     ) {
         $this->user = $authService->getUser();
     }
 
+    /**
+     * Проверяет право текущего пользователя в модуле форума.
+     *
+     * @param string $right код права без префикса модуля
+     */
     private function userCan(string $right): bool
     {
         // @todo Роли, имя модуля в отдельный класс (enum)
@@ -54,10 +64,17 @@ readonly class Controller
         return $this->rightsChecker->can($this->user, 'forum', $right);
     }
 
+    /**
+     * Показывает список тем всего форума, раздела или подраздела. Для неизвестного пути возвращает 404.
+     *
+     * @param string $category символьный код раздела или пустая строка для корня форума
+     * @param string $sub      символьный код подраздела или пустая строка для всего раздела
+     */
     public function index(ResponseBuilder $builder, string $category = '', string $sub = ''): TemplatedResponse
     {
         /** @var TemplatedResponse $response */
         $response = $builder->makeDefault();
+        $response->headers->set('Cache-Control', 'private, no-store');
         $response->builder->setTitle('Форум');
         $response->builder->addMeta('csrf-token', $this->tokenManager->getServerToken($this->request));
         /** @var Breadcrumb $menu */
@@ -71,7 +88,7 @@ readonly class Controller
         $sectionId = null;
         if ('' !== $sub) {
             $sectionInfo = $this->sectionRepo->getSubSectionInfo($category, $sub);
-            if ($sectionInfo === false) {
+            if (false === $sectionInfo) {
                 return $response->setStatus(
                     ResponseStatus::NOT_FOUND,
                 )->setBody('Not found');
@@ -82,7 +99,7 @@ readonly class Controller
             $sectionId = (int) $sectionInfo['id'];
         } elseif ('' !== $category) {
             $sectionInfo = $this->sectionRepo->getSectionInfo($category);
-            if ($sectionInfo === false) {
+            if (false === $sectionInfo) {
                 return $response->setStatus(
                     ResponseStatus::NOT_FOUND,
                 )->setBody('Not found');
@@ -107,10 +124,18 @@ readonly class Controller
         );
     }
 
+    /**
+     * Показывает сообщения видимой темы и формирует навигацию по её разделам.
+     *
+     * @param string $category символьный код раздела
+     * @param string $sub      символьный код подраздела
+     * @param int    $topicId  идентификатор темы в этом подразделе
+     */
     public function topic(ResponseBuilder $builder, string $category, string $sub, int $topicId): TemplatedResponse
     {
         /** @var TemplatedResponse $response */
         $response = $builder->makeDefault();
+        $response->headers->set('Cache-Control', 'private, no-store');
         $response->builder->setTitle('Форум');
         $response->builder->addMeta('csrf-token', $this->tokenManager->getServerToken($this->request));
         /** @var Breadcrumb $menu */
@@ -121,7 +146,7 @@ readonly class Controller
          *        $route = $this->router->route('test');
          */
         $sectionInfo = $this->sectionRepo->getSubSectionInfo($category, $sub);
-        if ($sectionInfo === false) {
+        if (false === $sectionInfo) {
             return $response->setStatus(
                 ResponseStatus::NOT_FOUND,
             )->setBody('Not found');
@@ -129,7 +154,7 @@ readonly class Controller
 
         $sectionId = (int) $sectionInfo['id'];
         $topicInfo = $this->topicRepo->getTopicInfo($sectionId, $topicId);
-        if ($topicInfo === false) {
+        if (false === $topicInfo) {
             return $response->setStatus(
                 ResponseStatus::NOT_FOUND,
             )->setBody('Not found');
@@ -157,7 +182,7 @@ readonly class Controller
             'breadcrumbConfig' => ['id' => 'breadcrumb'],
             'hasNewMessageButton' => $hasNewMessageButton,
             'needHeader' => '' !== $category || '' !== $sub, // @todo Свойство респонза?
-            'notFirstLevel' => null !== $sectionId,
+            'notFirstLevel' => true,
         ];
 
         return $response->show(
@@ -167,84 +192,122 @@ readonly class Controller
         );
     }
 
-    public function addMessage(ResponseBuilder $builder, HttpRequest $request): JsonResponse
-    {
-        if ($this->user->data->getBool('banned', true)) {
-            /** @todo Подумать как убрать в миддлвар */
-            $result = [
-                'success' => false,
-                'message' => 'Дождитесь окончания бана',
-            ];
-        } else {
-            $message = $request->post->getString('message', '');
-            $topicId = $request->post->getInt('topicId', 0);
-            $message = trim(strip_tags($message));
-            $length = mb_strlen($message);
-            $result = [
-                'success' => true,
-                'message' => '',
-            ];
-
-            if ($length < self::MIN_MESSAGE_LENGTH || $length > self::MAX_MESSAGE_LENGTH) {
-                $result['success'] = false;
-                $result['message']
-                    = $length < self::MIN_MESSAGE_LENGTH
-                    ? sprintf('Сообщение слишком короткое. Минимум %d символов.', self::MIN_MESSAGE_LENGTH)
-                    : sprintf('Сообщение слишком длинное. Максимум %d символов.', self::MAX_MESSAGE_LENGTH);
-            } else {
-                $topic = $this->topicRepo->getTopicInfo(-1, $topicId);
-                if (false === $topic) {
-                    $result['success'] = false;
-                    $result['message'] = 'Тема не найдена или удалена. Обратитесь к администратору для получения дополнительной информации.';
-                }
-            }
-            if ($result['success']) {
-                $result['id'] = $this->messageRepo->addMessage($this->user->id, $topicId, $message);
-            }
-        }
-        /** @var JsonResponse $response */
-        $response = $builder->buildResponse(JsonResponse::class);
-        $response->setBody($result);
-
-        return $response;
-    }
-
+    /**
+     * Убирает HTML-теги и крайние пробелы из названия или описания раздела.
+     */
     private function normalizedMessage(string $message): string
     {
         return trim(strip_tags($message));
     }
 
-    public function updateMessage(ResponseBuilder $builder, HttpRequest $request): JsonResponse
+    /** Добавляет ответ в тему, указанную в поле topicId формы. */
+    public function addMessage(ResponseBuilder $builder, HttpRequest $request): JsonResponse
     {
-        $message = (string) ($request->json['message'] ?? '');
-        $note = (string) ($request->json['note'] ??  '');
-        $messageId = (int) ($request->json['messageId'] ??  0);
+        $input = $request->post->getAll();
 
-        $message = $this->normalizedMessage($message);
-        $note = $this->normalizedMessage($note);
-
-        $exists = $this->messageRepo->exists($messageId);
-        $result = [
-            'success' => false,
-        ];
-
-        if ($exists) {
-            $this->messageRepo->updateMessage($messageId, [
-                'content' => $message,
-                'admin_note' => $note,
-            ]);
-            $result['success'] = true;
-        } else {
-            $result['message'] = 'Сообщение отсутствует.';
-        }
-
-        /** @var JsonResponse $response */
-        $response = $builder->buildResponse(JsonResponse::class);
-        $response->setBody($result);
-
-        return $response;
+        return $this->publish($builder, $input, fn(Actor $actor, PublicationKey $key) => $this->publications->reply($actor, $key, self::id($input['topicId'] ?? null), $input['message'] ?? ''));
     }
 
+    /** Создаёт тему вместе с первым сообщением в выбранном подразделе. */
+    public function addTopic(ResponseBuilder $builder, HttpRequest $request): JsonResponse
+    {
+        $input = $request->post->getAll();
+
+        return $this->publish($builder, $input, fn(Actor $actor, PublicationKey $key) => $this->publications->createTopic(
+            $actor,
+            $key,
+            self::id($input['sectionId'] ?? null),
+            $input['subject'] ?? '',
+            $input['message'] ?? '',
+        ));
+    }
+
+    /** Сохраняет правку сообщения и отдельную служебную заметку модератора, если она передана. */
+    public function updateMessage(ResponseBuilder $builder, HttpRequest $request): JsonResponse
+    {
+        $input = $request->json;
+
+        return $this->publish($builder, $input, fn(Actor $actor, PublicationKey $key) => $this->publications->editBody(
+            $actor,
+            $key,
+            self::id($input['messageId'] ?? null),
+            self::id($input['expected_event_id'] ?? null),
+            $input['message'] ?? '',
+            $input['note'] ?? null,
+        ));
+    }
+
+    /**
+     * Меняет заголовок, если версия темы с момента открытия формы осталась прежней.
+     *
+     * @param int $topicId идентификатор темы из маршрута
+     */
+    public function updateTopic(ResponseBuilder $builder, HttpRequest $request, int $topicId): JsonResponse
+    {
+        $input = $request->json;
+
+        return $this->publish($builder, $input, fn(Actor $actor, PublicationKey $key) => $this->publications->editTitle(
+            $actor,
+            $key,
+            $topicId,
+            self::id($input['expected_event_id'] ?? null),
+            $input['subject'] ?? '',
+        ));
+    }
+
+    /**
+     * Принимает положительный идентификатор из формы или JSON без округления и приведения логических значений.
+     *
+     * @throws \DomainException если значение отсутствует или не является положительным целым числом
+     */
+    private static function id(mixed $value): int
+    {
+        if ((!is_string($value) && !is_int($value)) || !filter_var($value, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]])) {
+            throw new \DomainException('invalid_material');
+        }
+
+        return (int) $value;
+    }
+
+    /**
+     * Передаёт участника и ключ отправки обработчику маршрута, возвращает результат или безопасную ошибку.
+     * CSRF проверяет middleware группы web. Права и текущую редакцию проверяет сервис внутри транзакции.
+     *
+     * @param array<string,mixed>                                $input данные формы или JSON, разобранные Joke
+     * @param callable(Actor,PublicationKey):array<string,mixed> $save  операция публикации или правки
+     */
+    private function publish(ResponseBuilder $builder, array $input, callable $save): JsonResponse
+    {
+        /** @var JsonResponse $response */
+        $response = $builder->buildResponse(JsonResponse::class);
+        $response->headers->set('Cache-Control', 'private, no-store');
+
+        try {
+            $actor = Actor::from($this->user);
+            foreach (['request_key', 'release_id', 'subject', 'message', 'note'] as $field) {
+                if (isset($input[$field]) && !is_string($input[$field])) {
+                    throw new \DomainException('invalid_material');
+                }
+            }
+            $key = new PublicationKey($input['request_key'] ?? '', $input['release_id'] ?? '');
+
+            return $response->setBody($save($actor, $key));
+        } catch (\Throwable $e) {
+            $code = $e instanceof \DomainException ? $e->getMessage() : 'storage_error';
+            $response->setStatus(match ($code) {
+                'forbidden','renewal_required' => ResponseStatus::FORBIDDEN,
+                'unauthorized' => ResponseStatus::UNAUTHORIZED,
+                'storage_error' => ResponseStatus::INTERNAL_SERVER_ERROR,
+                default => ResponseStatus::BAD_REQUEST,
+            });
+
+            return $response->setBody(['success' => false, 'code' => $code, 'message' => 'Не удалось сохранить материал. Проверьте данные и обновите страницу.']);
+        }
+    }
+
+    /**
+     * Удаляет доступное модератору сообщение по идентификатору из маршрута.
+     */
     public function deleteMessage(ResponseBuilder $builder, HttpRequest $request, int $id): JsonResponse
     {
         $exists = $this->messageRepo->exists($id);
@@ -266,103 +329,9 @@ readonly class Controller
         return $response;
     }
 
-    public function addTopic(ResponseBuilder $builder, HttpRequest $request): JsonResponse
-    {
-        if ($this->user->data->getBool('banned', true)) {
-            /** @todo Подумать как убрать в миддлвар */
-            $result = [
-                'success' => false,
-                'message' => 'Дождитесь окончания бана',
-            ];
-        } else {
-            $message = $request->post->getString('message', '');
-            $subject = $request->post->getString('subject', '');
-            $sectionId = $request->post->getInt('sectionId', 0);
-            $message = $this->normalizedMessage($message);
-            $messageLength = mb_strlen($message);
-            $subjectLength = mb_strlen($subject);
-            $result = [
-                'success' => true,
-                'message' => '',
-            ];
-            $answers = [];
-
-            if ($messageLength < self::MIN_MESSAGE_LENGTH || $messageLength > self::MAX_MESSAGE_LENGTH) {
-                $result['success'] = false;
-                $answers[]
-                    = $messageLength < self::MIN_MESSAGE_LENGTH
-                    ? sprintf('Сообщение слишком короткое. Минимум %d символов.', self::MIN_MESSAGE_LENGTH)
-                    : sprintf('Сообщение слишком длинное. Максимум %d символов.', self::MAX_MESSAGE_LENGTH);
-            }
-            if ($subjectLength < self::MIN_SUBJECT_LENGTH || $subjectLength > self::MAX_SUBJECT_LENGTH) {
-                $result['success'] = false;
-                $answers[]
-                    = $subjectLength < self::MIN_SUBJECT_LENGTH
-                    ? sprintf('Название темы слишком короткое. Минимум %d символов.', self::MIN_SUBJECT_LENGTH)
-                    : sprintf('Название темы слишком длинное. Максимум %d символов.', self::MAX_SUBJECT_LENGTH);
-            }
-            $section = $this->sectionRepo->getSectionInfoById($sectionId, ['parent_id', 'slug']);
-            if (false === $section || 0 === (int)$section['parent_id']) {
-                $result['success'] = false;
-                $answers[] = 'Раздел не найден или удален.';
-            }
-
-            if ($result['success']) {
-                try {
-                    $result['topicId'] = $this->topicRepo->addTopic(
-                        (int)$this->user->id,
-                        $sectionId,
-                        $subject,
-                        $message
-                    );
-                    $parentSection = $this->sectionRepo->getSectionInfoById((int)$section['parent_id'], ['slug']);
-
-                    // @todo Получать от роутера
-                    $result['topicUrl'] = '/' . $parentSection['slug'] . '/' . $section['slug'] . '/' . $result['topicId'];
-                } catch (\Throwable $e) {
-                    $result['success'] = false;
-                    $answers[] = 'Ошибка при добавлении темы.';
-                    // @todo Сделать нормальную обработку ошибок. сейчас текст ошибки теряется
-                }
-            }
-            if ([] !== $answers) {
-                // @todo Сделать нормальный вывод ошибок
-                $result['message'] = implode('<br>', $answers);
-            }
-        }
-
-        /** @var JsonResponse $response */
-        $response = $builder->buildResponse(JsonResponse::class);
-        $response->setBody($result);
-
-        return $response;
-    }
-
-    public function updateTopic(ResponseBuilder $builder, HttpRequest $request, int $topicId): JsonResponse
-    {
-        $subject = (string) ($request->json['subject'] ?? '');
-        $subject = $this->normalizedMessage($subject);
-        $exists = $this->topicRepo->exists($topicId);
-        $result = [
-            'success' => false,
-        ];
-
-        if ($exists) {
-            $this->topicRepo->update($topicId, [
-                'name' => $subject,
-            ]);
-            $result['success'] = true;
-        } else {
-            $result['message'] = 'Тема отсутствует.';
-        }
-
-        /** @var JsonResponse $response */
-        $response = $builder->buildResponse(JsonResponse::class);
-        $response->setBody($result);
-
-        return $response;
-    }
-
+    /**
+     * Удаляет тему вместе с её сообщениями. История публикаций хранится отдельно.
+     */
     public function deleteTopic(ResponseBuilder $builder, int $id): JsonResponse
     {
         $exists = $this->topicRepo->exists($id);
@@ -383,6 +352,9 @@ readonly class Controller
         return $response;
     }
 
+    /**
+     * Проверяет данные формы и создаёт раздел или подраздел указанного родителя.
+     */
     public function addSection(ResponseBuilder $builder, HttpRequest $request): JsonResponse
     {
         $name = $request->post->getString('name', '');
@@ -442,6 +414,9 @@ readonly class Controller
         return $response;
     }
 
+    /**
+     * Обновляет название, символьный код и описание раздела по данным JSON.
+     */
     public function updateSection(ResponseBuilder $builder, HttpRequest $request, int $id): JsonResponse
     {
         $name = (string) ($request->json['name'] ?? '');
@@ -473,6 +448,9 @@ readonly class Controller
         return $response;
     }
 
+    /**
+     * Удаляет раздел по идентификатору из маршрута и формирует ответ для перехода к родителю.
+     */
     public function deleteSection(ResponseBuilder $builder, int $id): JsonResponse
     {
         $exists = $this->sectionRepo->getSectionInfoById($id, ['parent_id']);
@@ -495,6 +473,11 @@ readonly class Controller
         return $response;
     }
 
+    /**
+     * Устанавливает блокировку участника форума до даты, переданной в JSON.
+     *
+     * @param int $id идентификатор блокируемого участника
+     */
     public function ban(ResponseBuilder $builder, HttpRequest $request, ForumUserRepository $userRepo, int $id): JsonResponse
     {
         $dateValue = (string) ($request->json['date'] ?? '');
@@ -502,6 +485,7 @@ readonly class Controller
             'success' => false,
         ];
         $error = [];
+        $date = false;
         if ('' === $dateValue || ($date = \DateTimeImmutable::createFromFormat('Y-m-d\TH:i:s', $dateValue)) === false) {
             $error[] = 'Некорректная дата.';
         }
@@ -521,6 +505,11 @@ readonly class Controller
         return $response;
     }
 
+    /**
+     * Снимает блокировку участника форума.
+     *
+     * @param int $id идентификатор участника
+     */
     public function unban(ResponseBuilder $builder, ForumUserRepository $userRepo, int $id): JsonResponse
     {
         $result = [
