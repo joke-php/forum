@@ -56,11 +56,7 @@
              * @param {string[]} message
              */
             const showError = (message) => {
-                let html = '';
-                message.forEach(msg => {
-                    html += msg;
-                })
-                messages.innerHTML = html;
+                messages.textContent = message.join(' ');
                 messages.style.display = 'block';
             }
 
@@ -82,13 +78,18 @@
                 messages.style.display = 'none';
                 e.preventDefault();
                 const formData = new FormData(form);
+                const token = getCsrfToken();
+                if (!token) {
+                    showError(['Не удалось проверить защиту формы. Обновите страницу и попробуйте снова.']);
+                    return;
+                }
 
                 try {
                     const response = await fetch('/user/login', {
                         method: 'POST',
                         headers: {
                             'X-Requested-With': 'XMLHttpRequest',
-                            'X-CSRF-Token': getCsrfToken(),
+                            'X-CSRF-Token': token,
                         },
                         body: formData,
                     });
@@ -98,6 +99,15 @@
                         showError([seconds > 0
                             ? `Слишком много попыток входа. Повторите через ${Math.ceil(seconds)} с.`
                             : 'Слишком много попыток входа. Попробуйте позже.']);
+                        return;
+                    }
+
+                    if (response.status === 403) {
+                        const body = await response.text();
+                        const reason = new DOMParser().parseFromString(body, 'text/html').body.textContent.trim();
+                        showError([reason === 'CSRF token mismatch'
+                            ? 'Не удалось проверить защиту формы. Обновите страницу и попробуйте снова.'
+                            : 'Доступ запрещён.']);
                         return;
                     }
 

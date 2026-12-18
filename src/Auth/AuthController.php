@@ -18,19 +18,19 @@ use Vasoft\Joke\Db\Sql\Exceptions\ConnectionException;
 use Vasoft\Joke\Db\Sql\Exceptions\QueryException;
 use Vasoft\Joke\Db\Sql\Exceptions\TransactionException;
 use Vasoft\Joke\Exceptions\ConversionException;
-use Vasoft\Joke\Exceptions\FileSystemException;
 use Vasoft\Joke\Forum\Auth\Base\ConsentRepository;
 use Vasoft\Joke\Forum\Auth\Base\CookieAuthenticator;
 use Vasoft\Joke\Forum\Auth\Base\SessionAuthenticator;
 use Vasoft\Joke\Http\Csrf\CsrfTokenManager;
 use Vasoft\Joke\Http\HttpRequest;
 use Vasoft\Joke\Http\Response\JsonResponse;
+use Vasoft\Joke\Http\Response\RedirectResponse;
+use Vasoft\Joke\Http\Response\Response;
 use Vasoft\Joke\Http\Response\ResponseBuilder;
 use Vasoft\Joke\Http\Response\ResponseStatus;
 use Vasoft\Joke\Mail\Address;
 use Vasoft\Joke\Mail\Email;
 use Vasoft\Joke\Mail\MailException;
-use Vasoft\Joke\Templator\Exceptions\TemplatorException;
 use Vasoft\Joke\Templator\TemplatedResponse;
 
 /**
@@ -103,7 +103,7 @@ class AuthController
      * @param Environment         $env               Окружение с конфигурацией
      * @param ConsentRepository   $consentRepository Репозиторий согласий
      *
-     * @return TemplatedResponse Ответ с шаблоном страницы регистрации
+     * @return Response Страница регистрации или перенаправление
      *
      * @throws ConfigException           При ошибках конфигурации
      * @throws ConnectionException       При ошибках соединения с БД
@@ -127,7 +127,7 @@ class AuthController
         TransportInterface $emailTransport,
         Environment $env,
         ConsentRepository $consentRepository,
-    ): TemplatedResponse {
+    ): Response {
         /** @todo реализовать систему валидаторов и нормализаторов */
         $email = trim(strip_tags($request->post->getString('email', '')));
         $nickname = trim(strip_tags($request->post->getString('nickname', '')));
@@ -168,12 +168,19 @@ class AuthController
                             <p>Авторизуясь на сайте вы подтверждаете согласие с правилами форума.</p>
                             HTML,
                     );
-                    $message = 'Пользователь зарегистрирован - вам на почту отправлено письмо с паролем.';
                     $emailTransport->send($emailMessage);
                 } else {
                     $errors[] = 'Не удалось создать пользователя';
                 }
                 $connection->commit();
+                if ($userId > 0) {
+                    $request->session->set('forum_registration_success', '1');
+                    return new RedirectResponse(
+                        $builder->makeDefault()->cookies,
+                        '/user/register',
+                        ResponseStatus::SEE_OTHER,
+                    );
+                }
             } catch (\Exception $e) {
                 if ($connection->transactionLevel > 0) {
                     $connection->rollBack();
@@ -182,65 +189,38 @@ class AuthController
                 throw $e;
             }
         }
-        $response = $builder->makeDefault();
-        $response->builder->setTitle('Регистрация нового пользователя');
-
-        /**
-         * @todo Общие сущности вынести в общий класс. Вероятно переопределить TemplatedResponse
-         */
-        return $response->show(
-            'pages/forum-register.php',
-            [
-                'sectionMenuConfig' => ['id' => 'sections'],
-                'userMenuConfig' => ['id' => 'user'],
-                'breadcrumbConfig' => ['id' => 'breadcrumb'],
-                'categories' => [], // Data::getCategories(),
-                'errors' => $errors,
-                'message' => $message ?? '',
-                'nickname' => $nickname,
-                'email' => $email,
-            ],
-            0, // ttl: без кэша, удобно на время разработки
-        );
+        return $this->registrationPage($builder, $request, $errors, $email, $nickname);
     }
 
-    /**
-     * Отображает форму регистрации нового пользователя.
-     *
-     * Возвращает страницу с формой регистрации без предварительной обработки данных.
-     *
-     * @param ResponseBuilder $builder Билдер ответов
-     *
-     * @return TemplatedResponse Ответ с шаблоном формы регистрации
-     *
-     * @throws ContainerException        При ошибках DI контейнера
-     * @throws ConversionException       При ошибках приведения значений параметров конфигурации
-     * @throws ParameterResolveException При ошибках связывания параметров
-     * @throws ServiceNotFoundException  При отсутствии сервиса в контейнере
-     * @throws FileSystemException       При ошибках файловой системы
-     * @throws TemplatorException        При ошибках шаблонизатора
-     */
-    public function registerForm(
+    public function registerForm(ResponseBuilder $builder, HttpRequest $request): TemplatedResponse
+    {
+        $success = $request->session->getString('forum_registration_success', '') === '1';
+        $request->session->unset('forum_registration_success');
+        return $this->registrationPage($builder, $request, [], '', '', $success);
+    }
+
+    private function registrationPage(
         ResponseBuilder $builder,
         HttpRequest $request,
+        array $errors,
+        string $email,
+        string $nickname,
+        bool $success = false,
     ): TemplatedResponse {
-        /** @var TemplatedResponse $response */
         $response = $builder->makeDefault();
         $response->builder->setTitle('Регистрация нового пользователя');
         $response->builder->addMeta('csrf-token', $this->tokenManager->getServerToken($request));
-
-        return $response->show(
-            'pages/forum-register.php',
-            [
-                'sectionMenuConfig' => ['id' => 'sections'],
-                'userMenuConfig' => ['id' => 'user'],
-                'breadcrumbConfig' => ['id' => 'breadcrumb'],
-                'categories' => [], // Data::getCategories(),
-                'message' => '',
-                'errors' => [],
-            ],
-            0, // ttl: без кэша, удобно на время разработки
-        );
+        return $response->show('pages/forum-register.php', [
+            'sectionMenuConfig' => ['id' => 'sections'],
+            'userMenuConfig' => ['id' => 'user'],
+            'breadcrumbConfig' => ['id' => 'breadcrumb'],
+            'categories' => [],
+            'errors' => $errors,
+            'email' => $email,
+            'nickname' => $nickname,
+            'success' => $success,
+            'showForm' => !$success,
+        ], 0);
     }
     public function profileForm(
         ResponseBuilder $builder,

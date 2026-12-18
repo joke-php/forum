@@ -1,10 +1,10 @@
 {%layout main%}
+{%if success%}
+<div class="message message_success">Пользователь зарегистрирован. На вашу почту отправлено письмо с паролем.</div>
+<button type="button" class="btn btn_primary jf-login">Войти</button>
+{%endif%}
+{%if showForm%}
 <form action="/user/register" method="post" class="form form_width-small">
-    {%if message%}
-    <div class="message message_success">
-        {{message}}
-    </div>
-    {%endif%}
     {%if errors%}
     <div class="message message_error">
         {%foreach error in errors%}
@@ -29,4 +29,5 @@
     </div>
     <input type="hidden" name="csrf_token" value="{% csrf %}">
 </form>
+{%endif%}
 {%endlayout%}
