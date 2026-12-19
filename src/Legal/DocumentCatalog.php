@@ -56,6 +56,61 @@ final readonly class DocumentCatalog
     }
 
     /**
+     * Возвращает опубликованные редакции и периоды их действия.
+     *
+     * @param string $kind вид документа
+     *
+     * @return list<array{kind:string,code:string,title:string,url:string,current:bool,periods:list<array{starts_at:string,ends_at:?string}>}> редакции и периоды UTC
+     *
+     * @throws \DomainException неверный вид документа
+     */
+    public function versions(string $kind): array
+    {
+        if (!in_array($kind, self::KINDS, true)) {
+            throw new \DomainException('unavailable');
+        }
+        $rows = $this->repo->db->query(
+            <<<'SQL'
+                    SELECT d.kind, d.code, d.title, r.starts_at, r.ends_at, r.is_current
+                    FROM legal_release r
+                    JOIN legal_document d ON d.kind = :kind AND (
+                        (d.kind = 'rules' AND d.code = r.rules_code)
+                        OR (d.kind = 'consent' AND d.code = r.consent_code)
+                        OR (d.kind = 'privacy' AND d.code = r.privacy_code)
+                    )
+                    ORDER BY r.starts_at
+                SQL,
+            compact('kind'),
+        )->all();
+        $versions = [];
+        foreach ($rows as $row) {
+            $code = $row['code'];
+            if (!isset($versions[$code])) {
+                $versions[$code] = [
+                    'kind' => $row['kind'], 'code' => $code, 'title' => $row['title'],
+                    'url' => '/legal/' . $code, 'current' => false, 'periods' => [],
+                ];
+            }
+            $periods = &$versions[$code]['periods'];
+            $last = count($periods) - 1;
+            if ($last >= 0 && null !== $periods[$last]['ends_at'] && $periods[$last]['ends_at'] === $row['starts_at']) {
+                $periods[$last]['ends_at'] = $row['ends_at'];
+            } else {
+                $periods[] = ['starts_at' => $row['starts_at'], 'ends_at' => $row['ends_at']];
+            }
+            unset($periods);
+            $versions[$code]['current'] = $versions[$code]['current'] || (bool) $row['is_current'];
+            $versions[$code]['latest'] = $row['starts_at'];
+        }
+        usort($versions, static fn(array $a, array $b): int => strcmp($b['latest'], $a['latest']));
+        foreach ($versions as &$version) {
+            unset($version['latest']);
+        }
+
+        return $versions;
+    }
+
+    /**
      * Находит все выпуски, в которые входила редакция.
      *
      * @param string $code код редакции документа
