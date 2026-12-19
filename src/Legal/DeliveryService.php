@@ -69,104 +69,175 @@ final readonly class DeliveryService
     }
 
     /**
-     * Сбрасывает прежнюю ссылку и ставит письмо в очередь повторно после проверки адреса вызывающей стороной.
+     * Повторно ставит письмо активации в очередь после проверки адреса вызывающей стороной.
      *
      * @param int $id идентификатор пользователя
      *
-     * @return bool true, если повторная отправка разрешена и запланирована
+     * @return bool разрешена ли повторная отправка
      */
     public function requeue(int $id): bool
     {
-        return $this->repo->atomic(fn() => $this->pendingActivation($id)
-                && 1 === $this->repo->db->execute(
-                    <<<'SQL'
-                            UPDATE registration_delivery SET token_digest=NULL,token_until=NULL,
-                            state='queued',next_try_at=UTC_TIMESTAMP(6) WHERE user_id=:id AND state='sent'
-                            AND expires_at>UTC_TIMESTAMP(6) AND next_try_at<=UTC_TIMESTAMP(6) AND attempts<:max
-                        SQL,
-                    compact('id') + ['max' => $this->maxAttempts],
-                ));
+        return $this->repo->atomic(function () use ($id): bool {
+            if (!$this->pendingActivation($id)) {
+                return false;
+            }
+            $updated = $this->repo->db->execute(
+                <<<'SQL'
+                        UPDATE mail_queue q JOIN registration_delivery d ON d.user_id=q.user_id
+                        SET q.state='queued',q.next_try_at=UTC_TIMESTAMP(6),d.token_digest=NULL,d.token_until=NULL
+                        WHERE q.user_id=:id AND q.kind='registration' AND q.state='sent'
+                        AND q.expires_at>UTC_TIMESTAMP(6) AND q.next_try_at<=UTC_TIMESTAMP(6) AND q.attempts<:max
+                    SQL,
+                compact('id') + ['max' => $this->maxAttempts],
+            );
+
+            return $updated > 0;
+        });
     }
 
     /**
-     * Резервирует задание, сохраняет хеш токена и отправляет письмо вне транзакции.
+     * Обрабатывает одно готовое задание; транспорт вызывается вне транзакции.
      *
-     * @param callable(string,string,string):void $send обработчик отправки, принимающий адрес, тему и текст письма
+     * @param callable(string,string,string):void $send обработчик отправки
      *
-     * @return bool true, если обработчик отправил письмо
+     * @return bool обработано ли задание
      *
-     * @throws \RuntimeException обработчик отправки завершился ошибкой
+     * @throws \RuntimeException ошибка транспорта
      */
     public function deliver(callable $send): bool
     {
-        $item = $this->repo->db->query(
+        $db = $this->repo->db;
+        $db->execute('DELETE FROM mail_queue WHERE expires_at<=UTC_TIMESTAMP(6) ORDER BY expires_at LIMIT 100');
+        $db->execute('DELETE FROM password_reset WHERE expires_at<=UTC_TIMESTAMP(6) ORDER BY expires_at LIMIT 100');
+        $item = $db->query(
             <<<'SQL'
-                    SELECT d.user_id FROM registration_delivery d
-                    JOIN user u ON u.id=d.user_id
-                    WHERE u.confirmed=0 AND u.closed_at IS NULL AND d.state<>'sent'
-                    AND d.attempts<:max AND d.next_try_at<=UTC_TIMESTAMP(6) AND d.expires_at>UTC_TIMESTAMP(6)
-                    ORDER BY d.next_try_at, d.user_id LIMIT 1
+                    SELECT id,user_id FROM mail_queue
+                    WHERE expires_at>UTC_TIMESTAMP(6) AND attempts<:max AND next_try_at<=UTC_TIMESTAMP(6)
+                    AND (state='queued' OR (state='sending' AND reserved_until<=UTC_TIMESTAMP(6)))
+                    ORDER BY next_try_at,id LIMIT 1
                 SQL,
             ['max' => $this->maxAttempts],
         )->fetch();
         if (!$item) {
             return false;
         }
-        $id = $item['user_id'];
+        $id = (int) $item['id'];
+        $userId = (int) $item['user_id'];
+        $reservation = random_bytes(16);
         $token = bin2hex(random_bytes(32));
         $hash = hash('sha256', $token, true);
-        $claimed = $this->repo->atomic(function () use ($id, $hash) {
-            if (!$this->pendingActivation($id)) {
-                return false;
+        $claimed = $this->repo->atomic(function () use ($id, $userId, $reservation, $hash) {
+            $user = $this->repo->db->query(
+                <<<'SQL'
+                        SELECT u.email,u.confirmed,u.closed_at,u.actor_kind,u.auth_version,
+                               (u.blocked_to IS NULL OR u.blocked_to<NOW())
+                               AND f.user_id IS NOT NULL AND (f.blocked_to IS NULL OR f.blocked_to<NOW()) AS unblocked
+                        FROM user u LEFT JOIN forum_user f ON f.user_id=u.id WHERE u.id=:userId FOR UPDATE
+                    SQL,
+                compact('userId'),
+            )->fetch();
+            if (!$user) {
+                return null;
+            }
+            $job = $this->repo->db->query('SELECT * FROM mail_queue WHERE id=:id FOR UPDATE', compact('id'))->fetch();
+            if (!$job || !$this->repo->db->execute(
+                <<<'SQL'
+                        UPDATE mail_queue SET state='sending',reservation=:reservation,
+                        reserved_until=DATE_ADD(UTC_TIMESTAMP(6),INTERVAL 5 MINUTE),attempts=attempts+1,
+                        next_try_at=DATE_ADD(UTC_TIMESTAMP(6),INTERVAL 5 MINUTE)
+                        WHERE id=:id AND expires_at>UTC_TIMESTAMP(6) AND attempts<:max
+                        AND next_try_at<=UTC_TIMESTAMP(6)
+                        AND (state='queued' OR (state='sending' AND reserved_until<=UTC_TIMESTAMP(6)))
+                    SQL,
+                compact('id', 'reservation') + ['max' => $this->maxAttempts],
+            )) {
+                return null;
+            }
+            $kind = $job['kind'];
+            $valid = null === $user['closed_at'];
+            if ('registration' === $kind) {
+                $valid = $valid && !$user['confirmed'];
+                $table = 'registration_delivery';
+            } else {
+                $valid = $valid && $user['confirmed'] && 'self' === $user['actor_kind'] && $user['unblocked']
+                    && (int) $job['auth_version'] === (int) $user['auth_version'];
+                $table = 'password_reset';
+            }
+            if ($valid && 'password_changed' !== $kind) {
+                $valid = 1 === $this->repo->db->execute(
+                    "UPDATE {$table} SET token_digest=:hash,token_until=LEAST(expires_at,DATE_ADD(UTC_TIMESTAMP(6),INTERVAL :minutes MINUTE)) WHERE user_id=:userId AND expires_at>UTC_TIMESTAMP(6)"
+                    . ('password_reset' === $kind ? ' AND auth_version=:version' : ''),
+                    compact('hash', 'userId') + ['minutes' => $this->minutes]
+                        + ('password_reset' === $kind ? ['version' => $job['auth_version']] : []),
+                );
+            }
+            if (!$valid) {
+                $this->repo->db->execute("UPDATE mail_queue SET state='sent',reservation=NULL,reserved_until=NULL WHERE id=:id AND reservation=:reservation", compact('id', 'reservation'));
+
+                return null;
             }
 
-            return $this->repo->db->execute(
-                <<<'SQL'
-                        UPDATE registration_delivery SET token_digest=:hash,
-                        token_until=LEAST(expires_at,DATE_ADD(UTC_TIMESTAMP(6),INTERVAL :minutes MINUTE)),
-                        attempts=attempts+1,state='sending',next_try_at=UTC_TIMESTAMP(6)+INTERVAL 5 MINUTE
-                        WHERE user_id=:id AND state<>'sent' AND attempts<:max AND next_try_at<=UTC_TIMESTAMP(6)
-                        AND expires_at>UTC_TIMESTAMP(6)
-                    SQL,
-                compact('id', 'hash') + ['minutes' => $this->minutes, 'max' => $this->maxAttempts],
-            );
+            return ['kind' => $kind, 'email' => $user['email']];
         });
         if (!$claimed) {
-            return false;
+            return true;
         }
-        $recipient = $this->repo->db->query(
-            <<<'SQL'
-                    SELECT u.email FROM user u JOIN registration_delivery d ON d.user_id=u.id
-                    WHERE u.confirmed=0 AND u.closed_at IS NULL AND token_digest=:hash
-                    AND token_until>UTC_TIMESTAMP(6)
-                SQL,
-            compact('hash'),
-        )->fetch();
-        if (!$recipient) {
-            return false;
-        }
+        $kind = $claimed['kind'];
+        $subject = match ($kind) {
+            'registration' => 'Подтверждение регистрации',
+            'password_reset' => 'Восстановление пароля',
+            'password_changed' => 'Пароль изменён',
+        };
+        $body = match ($kind) {
+            'registration' => "Чтобы задать пароль, откройте одноразовую ссылку в течение {$this->minutes} мин.\n"
+                . $this->origin . '/user/activate#' . $token . "\nЕсли вы не регистрировались, проигнорируйте письмо.",
+            'password_reset' => "Чтобы восстановить пароль, откройте одноразовую ссылку в течение {$this->minutes} мин.\n"
+                . $this->origin . '/user/reset-password#' . $token . "\nЕсли вы не запрашивали восстановление, проигнорируйте письмо.",
+            'password_changed' => 'Пароль вашей учётной записи изменён.',
+        };
 
         try {
-            $send(
-                $recipient['email'],
-                'Подтверждение регистрации',
-                "Чтобы задать пароль, откройте одноразовую ссылку в течение {$this->minutes} мин.\n"
-                . $this->origin . '/user/activate#' . $token . "\nЕсли вы не регистрировались, проигнорируйте письмо.",
-            );
+            $send($claimed['email'], $subject, $body);
         } catch (\Throwable) {
-            $this->repo->db->execute(
-                <<<'SQL'
-                        UPDATE registration_delivery SET state='queued',token_digest=NULL,token_until=NULL
-                        WHERE token_digest=:hash
-                    SQL,
-                compact('hash'),
-            );
+            $this->finishAttempt($id, $userId, $reservation, $kind, $hash, false);
 
             throw new \RuntimeException('delivery_failed');
         }
-        $this->repo->db->execute("UPDATE registration_delivery SET state='sent' WHERE token_digest=:hash", compact('hash'));
+        $this->finishAttempt($id, $userId, $reservation, $kind, $hash, true);
 
         return true;
+    }
+
+    /**
+     * Фиксирует результат только для действующего резервирования.
+     *
+     * @param int    $id          идентификатор задания
+     * @param int    $userId      идентификатор участника
+     * @param string $reservation идентификатор попытки
+     * @param string $kind        вид письма
+     * @param string $hash        хеш выданного кода
+     * @param bool   $success     успешна ли отправка
+     */
+    private function finishAttempt(int $id, int $userId, string $reservation, string $kind, string $hash, bool $success): void
+    {
+        $this->repo->atomic(function () use ($id, $userId, $reservation, $kind, $hash, $success): void {
+            if (!$this->repo->db->query('SELECT id FROM user WHERE id=:userId FOR UPDATE', compact('userId'))->fetch()) {
+                return;
+            }
+            $state = $success ? 'sent' : 'queued';
+            $changed = $this->repo->db->execute(
+                <<<'SQL'
+                        UPDATE mail_queue SET state=:state,reservation=NULL,reserved_until=NULL
+                        WHERE id=:id AND user_id=:userId AND state='sending' AND reservation=:reservation
+                        AND reserved_until>UTC_TIMESTAMP(6)
+                    SQL,
+                compact('id', 'userId', 'state', 'reservation'),
+            );
+            if ($changed && !$success && 'password_changed' !== $kind) {
+                $table = 'registration' === $kind ? 'registration_delivery' : 'password_reset';
+                $this->repo->db->execute("UPDATE {$table} SET token_digest=NULL,token_until=NULL WHERE user_id=:userId AND token_digest=:hash", compact('userId', 'hash'));
+            }
+        });
     }
 
     /**

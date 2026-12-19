@@ -19,6 +19,7 @@ final readonly class RegistrationService
      * @param AgreementRepository $events       журнал решений участника
      * @param PasswordHasher      $hasher       сервис хеширования и проверки паролей
      * @param int                 $pendingHours срок завершения регистрации в часах
+     * @param MailQueue           $mailQueue    общая очередь писем
      *
      * @throws \InvalidArgumentException срок регистрации меньше часа
      */
@@ -28,6 +29,7 @@ final readonly class RegistrationService
         private AgreementRepository $events,
         private PasswordHasher $hasher,
         private int $pendingHours,
+        private MailQueue $mailQueue,
     ) {
         if ($pendingHours < 1) {
             throw new \InvalidArgumentException();
@@ -72,11 +74,13 @@ final readonly class RegistrationService
             $this->events->record($subject, $release, $form, $confirmed);
             $this->repo->write(
                 <<<'SQL'
-                        INSERT INTO registration_delivery(user_id,expires_at,state,next_try_at)
-                        VALUES(:id,DATE_ADD(UTC_TIMESTAMP(6),INTERVAL :hours HOUR),'queued',UTC_TIMESTAMP(6))
+                        INSERT INTO registration_delivery(user_id,expires_at)
+                        VALUES(:id,DATE_ADD(UTC_TIMESTAMP(6),INTERVAL :hours HOUR))
                     SQL,
                 compact('id') + ['hours' => $this->pendingHours],
             );
+            $delivery = $this->repo->row('SELECT expires_at FROM registration_delivery WHERE user_id=:id', compact('id'));
+            $this->mailQueue->enqueue('registration', $id, 'registration:' . $id, $delivery['expires_at']);
 
             return $id;
         });

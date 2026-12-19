@@ -13,6 +13,7 @@ use Vasoft\Joke\Exceptions\ConversionException;
 use Vasoft\Joke\Forum\Auth\Base\CookieAuthenticator;
 use Vasoft\Joke\Forum\Auth\Base\SessionAuthenticator;
 use Vasoft\Joke\Forum\Legal\DocumentCatalog;
+use Vasoft\Joke\Forum\Legal\ClientIp;
 use Vasoft\Joke\Forum\Legal\FormKey;
 use Vasoft\Joke\Forum\Legal\RegistrationService;
 use Vasoft\Joke\Http\Csrf\CsrfTokenManager;
@@ -151,6 +152,89 @@ class AuthController
             'sectionMenuConfig' => ['id' => 'sections'],
             'breadcrumbConfig' => ['id' => 'breadcrumb'],
         ];
+    }
+
+    /** Показывает форму запроса ссылки. */
+    public function forgotPasswordForm(HttpRequest $request, ResponseBuilder $builder): Response
+    {
+        return $this->passwordResetGet($request, $builder, 'request');
+    }
+
+    /** Показывает форму смены пароля. */
+    public function resetPasswordForm(HttpRequest $request, ResponseBuilder $builder): Response
+    {
+        return $this->passwordResetGet($request, $builder, 'reset');
+    }
+
+    private function passwordResetGet(HttpRequest $request, ResponseBuilder $builder, string $mode): Response
+    {
+        $key = 'forum_password_' . $mode . '_success';
+        $success = '1' === $request->session->getString($key, '');
+        $request->session->unset($key);
+
+        return $this->passwordResetPage($request, $builder, $mode, $success);
+    }
+
+    /** Принимает адрес для восстановления без раскрытия наличия аккаунта. */
+    public function forgotPassword(HttpRequest $request, ResponseBuilder $builder, PasswordResetLimiter $limiter, PasswordResetService $service): Response
+    {
+        return $this->passwordResetPost($request, $builder, $limiter, $service, 'request');
+    }
+
+    /** Принимает одноразовый код и новый пароль. */
+    public function resetPassword(HttpRequest $request, ResponseBuilder $builder, PasswordResetLimiter $limiter, PasswordResetService $service): Response
+    {
+        return $this->passwordResetPost($request, $builder, $limiter, $service, 'reset');
+    }
+
+    private function passwordResetPost(HttpRequest $request, ResponseBuilder $builder, PasswordResetLimiter $limiter, PasswordResetService $service, string $mode): Response
+    {
+        try {
+            $retry = $limiter->consume('ip:' . $mode, (new ClientIp(false))->identify($request), 5, 600);
+            if ($retry > 0) {
+                $response = $this->passwordResetPage($request, $builder, $mode, false, ['Слишком много попыток. Попробуйте позже.']);
+                $response->headers->set('Retry-After', (string) $retry);
+
+                return $response->setStatus(ResponseStatus::TOO_MANY_REQUESTS);
+            }
+            $fields = 'request' === $mode ? ['email', 'csrf_token'] : ['token', 'password', 'confirm', 'csrf_token'];
+            $input = FormKey::parse((string) file_get_contents('php://input'), $fields);
+            if (!isset($input['csrf_token']) || !hash_equals($this->tokenManager->getServerToken($request), trim($input['csrf_token']))) {
+                return $this->passwordResetPage($request, $builder, $mode, false, ['Не удалось проверить защиту формы. Обновите страницу.'])->setStatus(ResponseStatus::FORBIDDEN);
+            }
+            if ('request' === $mode) {
+                $service->request($input['email'] ?? '');
+            } else {
+                $service->reset($input['token'] ?? '', $input['password'] ?? '', $input['confirm'] ?? '');
+            }
+        } catch (\DomainException $error) {
+            $message = match ($error->getMessage()) {
+                'invalid_email' => 'Укажите корректный адрес электронной почты.',
+                'invalid_password' => 'Пароли должны совпадать, содержать от 6 до 1024 символов и не начинаться или заканчиваться пробелом. Если пароль не принят, выберите более короткий. Откройте ссылку из письма заново или введите код вручную.',
+                default => 'Ссылка недействительна или срок её действия истёк. Запросите новую ссылку.',
+            };
+
+            return $this->passwordResetPage($request, $builder, $mode, false, [$message])->setStatus(ResponseStatus::BAD_REQUEST);
+        } catch (\Throwable) {
+            return $this->passwordResetPage($request, $builder, $mode, false, ['Сервис временно недоступен. Попробуйте позже.'])->setStatus(ResponseStatus::INTERNAL_SERVER_ERROR);
+        }
+        $request->session->set('forum_password_' . $mode . '_success', '1');
+        $path = 'request' === $mode ? '/user/forgot-password' : '/user/reset-password';
+        $response = new RedirectResponse($builder->makeDefault()->cookies, $path, ResponseStatus::SEE_OTHER);
+        $response->headers->set('Cache-Control', 'private, no-store');
+        $response->headers->set('Referrer-Policy', 'no-referrer');
+
+        return $response;
+    }
+
+    private function passwordResetPage(HttpRequest $request, ResponseBuilder $builder, string $mode, bool $success, array $errors = []): TemplatedResponse
+    {
+        $response = $this->legalResponse($builder, $request, 'request' === $mode ? 'Восстановление пароля' : 'Новый пароль');
+        $response->headers->set('Referrer-Policy', 'no-referrer');
+
+        return $response->show('pages/forum-password-reset.php', $this->legalContext() + [
+            'passwordResetConfig' => compact('mode', 'success', 'errors'),
+        ], 0);
     }
 
     public function activationForm(ResponseBuilder $builder, HttpRequest $request): Response

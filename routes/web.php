@@ -13,6 +13,7 @@ use Vasoft\Joke\Forum\ForumAvatarController;
 use Vasoft\Joke\Forum\PublicationQuotaMiddleware;
 use Vasoft\Joke\Forum\PublicationRateLimiterMiddleware;
 use Vasoft\Joke\Http\HttpRequest;
+use Vasoft\Joke\Http\Csrf\CsrfMiddleware;
 use Vasoft\Joke\Forum\Legal\ClientIp;
 use Vasoft\Joke\Http\RateLimiter\RateLimiterConfig;
 use Vasoft\Joke\Http\RateLimiter\RateLimiterMiddleware;
@@ -261,6 +262,10 @@ $router->delete('/ban/{id:int}', [$controllerClass, 'unban'])
 $router->get('/legal', [AuthController::class, 'documents']);
 $router->get('/legal/{kind}/versions', [AuthController::class, 'documentVersions']);
 $router->get('/legal/{code}', [AuthController::class, 'document']);
+$router->get('/user/forgot-password', [AuthController::class, 'forgotPasswordForm']);
+$router->post('/user/forgot-password', [AuthController::class, 'forgotPassword'])->addMiddleware(CsrfMiddleware::class);
+$router->get('/user/reset-password', [AuthController::class, 'resetPasswordForm']);
+$router->post('/user/reset-password', [AuthController::class, 'resetPassword'])->addMiddleware(CsrfMiddleware::class);
 $router->get('/user/activate', [AuthController::class, 'activationForm']);
 $router->post('/user/activate', [AuthController::class, 'activate'])
     ->addMiddleware(static fn(

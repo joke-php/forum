@@ -15,12 +15,15 @@ use Vasoft\Joke\Forum\Auth\Base\CookieAuthenticator;
 use Vasoft\Joke\Forum\Auth\ForumUserRepository;
 use Vasoft\Joke\Forum\Auth\LoginAttemptLimiter;
 use Vasoft\Joke\Forum\Auth\PasswordHasher;
+use Vasoft\Joke\Forum\Auth\PasswordResetLimiter;
+use Vasoft\Joke\Forum\Auth\PasswordResetService;
 use Vasoft\Joke\Forum\Component\ForumDocumentsComponent;
 use Vasoft\Joke\Forum\Component\ForumDocumentComponent;
 use Vasoft\Joke\Forum\Component\ForumDocumentVersionsComponent;
 use Vasoft\Joke\Forum\Component\ForumAgreementsFormComponent;
 use Vasoft\Joke\Forum\Component\ForumRegisterComponent;
 use Vasoft\Joke\Forum\Component\ForumActivateComponent;
+use Vasoft\Joke\Forum\Component\ForumPasswordResetComponent;
 use Vasoft\Joke\Forum\Component\ForumAgreementsComponent;
 use Vasoft\Joke\Forum\Component\ForumPublicationsComponent;
 use Vasoft\Joke\Forum\Component\ForumTopicComponent;
@@ -30,6 +33,7 @@ use Vasoft\Joke\Forum\Legal\AccountLifecycle;
 use Vasoft\Joke\Forum\Legal\AgreementRepository;
 use Vasoft\Joke\Forum\Legal\AgreementService;
 use Vasoft\Joke\Forum\Legal\DeliveryService;
+use Vasoft\Joke\Forum\Legal\MailQueue;
 use Vasoft\Joke\Forum\Legal\DocumentCatalog;
 use Vasoft\Joke\Forum\Legal\LegalRepository;
 use Vasoft\Joke\Forum\Legal\PublicationService;
@@ -83,9 +87,15 @@ class ForumProvider extends AbstractProvider implements ConfigurableServiceProvi
             static fn(LegalRepository $repo, Environment $env) => new AgreementRepository($repo, (int) $env->getOrFail('FORUM_EVIDENCE_YEARS')),
         );
         $container->registerSingleton(AgreementService::class, AgreementService::class);
+        $container->registerSingleton(MailQueue::class, MailQueue::class);
+        $container->registerSingleton(PasswordResetLimiter::class, PasswordResetLimiter::class);
+        $container->registerSingleton(
+            PasswordResetService::class,
+            static fn(LegalRepository $repo, MailQueue $queue, PasswordHasher $hasher, PasswordResetLimiter $limiter, Environment $env) => new PasswordResetService($repo, $queue, $hasher, $limiter, (int) $env->getOrFail('FORUM_MAIL_ATTEMPTS')),
+        );
         $container->registerSingleton(
             RegistrationService::class,
-            static fn(LegalRepository $repo, DocumentCatalog $catalog, AgreementRepository $events, PasswordHasher $hasher, Environment $env) => new RegistrationService($repo, $catalog, $events, $hasher, (int) $env->getOrFail('FORUM_PENDING_HOURS')),
+            static fn(LegalRepository $repo, DocumentCatalog $catalog, AgreementRepository $events, PasswordHasher $hasher, Environment $env, MailQueue $mailQueue) => new RegistrationService($repo, $catalog, $events, $hasher, (int) $env->getOrFail('FORUM_PENDING_HOURS'), $mailQueue),
         );
         $container->registerSingleton(
             DeliveryService::class,
@@ -131,6 +141,7 @@ class ForumProvider extends AbstractProvider implements ConfigurableServiceProvi
         $components->set(ForumAgreementsFormComponent::componentName(), ForumAgreementsFormComponent::class);
         $components->set(ForumRegisterComponent::componentName(), ForumRegisterComponent::class);
         $components->set(ForumActivateComponent::componentName(), ForumActivateComponent::class);
+        $components->set(ForumPasswordResetComponent::componentName(), ForumPasswordResetComponent::class);
         $components->set(ForumAgreementsComponent::componentName(), ForumAgreementsComponent::class);
         $components->set(ForumPublicationsComponent::componentName(), ForumPublicationsComponent::class);
 

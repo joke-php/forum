@@ -65,6 +65,10 @@
             link.href = '/user/register';
             link.innerText = 'Зарегистрироваться';
             links.appendChild(link);
+            const forgot = createEl('a');
+            forgot.href = '/user/forgot-password';
+            forgot.innerText = 'Забыли пароль?';
+            links.appendChild(forgot);
 
             form.appendChild(messages);
             form.appendChild(login);

@@ -30,7 +30,7 @@
     }
   },
   "scripts": {
-    "dev-cron": "/usr/bin/php8.5 bin/send-registration.php",
+    "dev-cron": "/usr/bin/timeout -k 5s 60s /usr/bin/php8.5 bin/send-mail.php",
     "dev": "php -S localhost:8000 -t public/",
     "test": "php vendor/bin/phpunit --display-warnings --exclude-group=skip",
     "vi:major": "php ./vendor/bin/vs-version-increment major",

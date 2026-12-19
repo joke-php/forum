@@ -97,6 +97,13 @@ readonly class PasswordHasher
         return $hash;
     }
 
+    /** Проверяет, что алгоритм не усечёт и не отклонит пароль. */
+    public function accepts(#[\SensitiveParameter] string $password): bool
+    {
+        return !str_contains($password, "\0")
+            && (PASSWORD_BCRYPT !== $this->algorithm || strlen($password . $this->pepper) <= 72);
+    }
+
     /**
      * Проверяет соответствие пароля сохранённому хэшу.
      *
