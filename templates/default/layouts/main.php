@@ -16,6 +16,8 @@
     </main>
 </div>
 <footer>
+    <?php $context['compactDocumentsConfig'] = ['compact' => true]; ?>
+    {% component vasoft:forum.documents default compactDocumentsConfig %}
     2026, JokeForum
     <button id="themeBtn" class="btn btn_secondary">🌙 Темная тема</button>
 </footer>

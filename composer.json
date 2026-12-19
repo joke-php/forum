@@ -30,6 +30,7 @@
     }
   },
   "scripts": {
+    "dev-cron": "/usr/bin/php8.5 bin/send-registration.php",
     "dev": "php -S localhost:8000 -t public/",
     "test": "php vendor/bin/phpunit --display-warnings --exclude-group=skip",
     "vi:major": "php ./vendor/bin/vs-version-increment major",
@@ -46,6 +47,7 @@
     ]
   },
   "scripts-descriptions": {
+    "dev-cron": "Run cron tasks",
     "dev": "Start development server on http://localhost:8000",
     "test": "Run PHPUnit tests (exclude group 'skip')",
     "vi:major": "Increment major version and update CHANGELOG.md",

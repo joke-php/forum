@@ -57,23 +57,67 @@ class AuthController
         }
         $request->session->set('forum_registration_success', '1');
 
-        return new RedirectResponse($builder->makeDefault()->cookies, '/user/register', ResponseStatus::SEE_OTHER);
+        $response = new RedirectResponse($builder->makeDefault()->cookies, '/user/register', ResponseStatus::SEE_OTHER);
+        $response->headers->set('Cache-Control', 'private, no-store');
+
+        return $response;
+    }
+
+    public function documents(ResponseBuilder $builder, HttpRequest $request): TemplatedResponse
+    {
+        $response = $this->legalResponse($builder, $request, 'Документы форума');
+        $release = [];
+
+        try {
+            $release = $this->catalog->current();
+        } catch (\Throwable) {
+            $response->setStatus(ResponseStatus::INTERNAL_SERVER_ERROR);
+        }
+
+        return $response->show('pages/forum-documents.php', $this->legalContext() + [
+            'documentsConfig' => ['release' => $release, 'compact' => false],
+        ], 0);
+    }
+
+    public function documentVersions(string $kind, ResponseBuilder $builder, HttpRequest $request): TemplatedResponse
+    {
+        $response = $this->legalResponse($builder, $request, 'История редакций');
+        $versions = [];
+        $error = '';
+
+        try {
+            $versions = $this->catalog->versions($kind);
+        } catch (\DomainException) {
+            $response->setStatus(ResponseStatus::NOT_FOUND);
+            $error = 'Документ не найден.';
+        } catch (\Throwable) {
+            $response->setStatus(ResponseStatus::INTERNAL_SERVER_ERROR);
+            $error = 'Документы временно недоступны.';
+        }
+
+        return $response->show('pages/forum-document-versions.php', $this->legalContext() + [
+            'documentVersionsConfig' => compact('kind', 'versions', 'error'),
+        ], 0);
     }
 
     public function document(string $code, ResponseBuilder $builder, HttpRequest $request): TemplatedResponse
     {
-        /** @var TemplatedResponse $response */
-        $response = $builder->makeDefault();
-        $response->headers->set('Cache-Control', 'private, no-store');
-        $response->builder->addMeta('csrf-token', $this->tokenManager->getServerToken($request));
+        $response = $this->legalResponse($builder, $request, 'Документ недоступен');
         $document = [];
+        $currentCode = '';
         $error = '';
 
         try {
             if (in_array($code, ['rules', 'consent', 'privacy'], true)) {
-                $code = $this->catalog->current()[$code . '_code'];
+                $release = $this->catalog->current();
+                $currentCode = $release[$code]['code'];
+                $code = $currentCode;
+                $document = $this->catalog->byCode($code);
+            } else {
+                $document = $this->catalog->byCode($code);
+                $release = $this->catalog->current();
+                $currentCode = $release[$document['kind']]['code'];
             }
-            $document = $this->catalog->byCode($code);
         } catch (\DomainException) {
             $response->setStatus(ResponseStatus::NOT_FOUND);
             $error = 'Документ не найден. Проверьте ссылку.';
@@ -83,14 +127,30 @@ class AuthController
         }
         $response->builder->setTitle($document['title'] ?? 'Документ недоступен');
 
-        return $response->show('pages/forum-document.php', [
-            'document' => $document,
-            'error' => $error,
+        return $response->show('pages/forum-document.php', $this->legalContext() + [
+            'documentConfig' => compact('document', 'currentCode', 'error'),
+        ], 0);
+    }
+
+    private function legalResponse(ResponseBuilder $builder, HttpRequest $request, string $title): TemplatedResponse
+    {
+        /** @var TemplatedResponse $response */
+        $response = $builder->makeDefault();
+        $response->headers->set('Cache-Control', 'private, no-store');
+        $response->builder->addMeta('csrf-token', $this->tokenManager->getServerToken($request));
+        $response->builder->setTitle($title);
+
+        return $response;
+    }
+
+    private function legalContext(): array
+    {
+        return [
             'notFirstLevel' => true,
             'userMenuConfig' => ['id' => 'user'],
             'sectionMenuConfig' => ['id' => 'sections'],
             'breadcrumbConfig' => ['id' => 'breadcrumb'],
-        ], 0);
+        ];
     }
 
     public function activationForm(ResponseBuilder $builder, HttpRequest $request): Response
@@ -110,8 +170,7 @@ class AuthController
         $response->builder->addMeta('csrf-token', $this->tokenManager->getServerToken($request));
 
         return $response->show('pages/forum-activate.php', [
-            'success' => $success,
-            'error' => $error,
+            'activateConfig' => compact('success', 'error'),
             'notFirstLevel' => true,
             'userMenuConfig' => ['id' => 'user'],
             'sectionMenuConfig' => ['id' => 'sections'],
@@ -166,18 +225,17 @@ class AuthController
         }
 
         return $response->show('pages/forum-register.php', [
-            'release' => $release,
             'notFirstLevel' => false,
-            'request_key' => $release ? FormKey::issue($request, 'register', (string) $release['id']) : '',
             'sectionMenuConfig' => ['id' => 'sections'],
             'userMenuConfig' => ['id' => 'user'],
             'breadcrumbConfig' => ['id' => 'breadcrumb'],
             'categories' => [],
-            'errors' => $errors,
-            'email' => $email,
-            'nickname' => $nickname,
-            'success' => $success,
-            'showForm' => (bool) $release,
+            'registerConfig' => [
+                'release' => $release,
+                'request_key' => $release ? FormKey::issue($request, 'register', (string) $release['id']) : '',
+                'errors' => $errors, 'email' => $email, 'nickname' => $nickname,
+                'success' => $success, 'showForm' => (bool) $release,
+            ],
         ], 0);
     }
 

@@ -258,6 +258,8 @@ $router->delete('/ban/{id:int}', [$controllerClass, 'unban'])
     ->setDefaultResponseClass(JsonResponse::class)
     ->addMiddleware($managerUserMiddleware);
 
+$router->get('/legal', [AuthController::class, 'documents']);
+$router->get('/legal/{kind}/versions', [AuthController::class, 'documentVersions']);
 $router->get('/legal/{code}', [AuthController::class, 'document']);
 $router->get('/user/activate', [AuthController::class, 'activationForm']);
 $router->post('/user/activate', [AuthController::class, 'activate'])

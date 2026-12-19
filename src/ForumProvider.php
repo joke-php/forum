@@ -15,6 +15,14 @@ use Vasoft\Joke\Forum\Auth\Base\CookieAuthenticator;
 use Vasoft\Joke\Forum\Auth\ForumUserRepository;
 use Vasoft\Joke\Forum\Auth\LoginAttemptLimiter;
 use Vasoft\Joke\Forum\Auth\PasswordHasher;
+use Vasoft\Joke\Forum\Component\ForumDocumentsComponent;
+use Vasoft\Joke\Forum\Component\ForumDocumentComponent;
+use Vasoft\Joke\Forum\Component\ForumDocumentVersionsComponent;
+use Vasoft\Joke\Forum\Component\ForumAgreementsFormComponent;
+use Vasoft\Joke\Forum\Component\ForumRegisterComponent;
+use Vasoft\Joke\Forum\Component\ForumActivateComponent;
+use Vasoft\Joke\Forum\Component\ForumAgreementsComponent;
+use Vasoft\Joke\Forum\Component\ForumPublicationsComponent;
 use Vasoft\Joke\Forum\Component\ForumTopicComponent;
 use Vasoft\Joke\Forum\Component\ForumTopicsComponent;
 use Vasoft\Joke\Forum\Component\PagerComponent;
@@ -117,6 +125,15 @@ class ForumProvider extends AbstractProvider implements ConfigurableServiceProvi
         $components->set(ForumTopicsComponent::componentName(), ForumTopicsComponent::class);
         $components->set(PagerComponent::componentName(), PagerComponent::class);
         $components->set(ForumTopicComponent::componentName(), ForumTopicComponent::class);
+        $components->set(ForumDocumentsComponent::componentName(), ForumDocumentsComponent::class);
+        $components->set(ForumDocumentComponent::componentName(), ForumDocumentComponent::class);
+        $components->set(ForumDocumentVersionsComponent::componentName(), ForumDocumentVersionsComponent::class);
+        $components->set(ForumAgreementsFormComponent::componentName(), ForumAgreementsFormComponent::class);
+        $components->set(ForumRegisterComponent::componentName(), ForumRegisterComponent::class);
+        $components->set(ForumActivateComponent::componentName(), ForumActivateComponent::class);
+        $components->set(ForumAgreementsComponent::componentName(), ForumAgreementsComponent::class);
+        $components->set(ForumPublicationsComponent::componentName(), ForumPublicationsComponent::class);
+
 
         /** @var Environment $env */
         $env = $this->serviceContainer->get(Environment::class);
