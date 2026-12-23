@@ -14,12 +14,13 @@ final readonly class RegistrationService
     /**
      * Задаёт срок, отведённый пользователю на завершение регистрации.
      *
-     * @param LegalRepository     $repo         соединение и операции с данными в транзакции
-     * @param DocumentCatalog     $catalog      каталог редакций документов
-     * @param AgreementRepository $events       журнал решений участника
-     * @param PasswordHasher      $hasher       сервис хеширования и проверки паролей
-     * @param int                 $pendingHours срок завершения регистрации в часах
-     * @param MailQueue           $mailQueue    общая очередь писем
+     * @param LegalRepository     $repo                соединение и операции с данными в транзакции
+     * @param DocumentCatalog     $catalog             каталог редакций документов
+     * @param AgreementRepository $events              журнал решений участника
+     * @param PasswordHasher      $hasher              сервис хеширования и проверки паролей
+     * @param int                 $pendingHours        срок завершения регистрации в часах
+     * @param MailQueue           $mailQueue           общая очередь писем
+     * @param null|\Closure       $deliverRegistration немедленная попытка отправки после регистрации
      *
      * @throws \InvalidArgumentException срок регистрации меньше часа
      */
@@ -30,6 +31,7 @@ final readonly class RegistrationService
         private PasswordHasher $hasher,
         private int $pendingHours,
         private MailQueue $mailQueue,
+        private ?\Closure $deliverRegistration = null,
     ) {
         if ($pendingHours < 1) {
             throw new \InvalidArgumentException();
@@ -57,7 +59,7 @@ final readonly class RegistrationService
             throw new \DomainException('invalid_profile');
         }
 
-        return $this->repo->decision($form, function () use ($email, $nickname, $form, $flags) {
+        $id = $this->repo->decision($form, function () use ($email, $nickname, $form, $flags) {
             $release = $this->catalog->current();
             $form->require('register', (string) $release['id']);
             $confirmed = $this->events->validate($release, $form, $flags);
@@ -84,5 +86,14 @@ final readonly class RegistrationService
 
             return $id;
         });
+        if (null !== $this->deliverRegistration) {
+            try {
+                ($this->deliverRegistration)($id);
+            } catch (\Throwable) {
+                // Регистрация сохранена, очередь повторит отправку.
+            }
+        }
+
+        return $id;
     }
 }

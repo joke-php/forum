@@ -17,15 +17,15 @@ use Vasoft\Joke\Forum\Auth\LoginAttemptLimiter;
 use Vasoft\Joke\Forum\Auth\PasswordHasher;
 use Vasoft\Joke\Forum\Auth\PasswordResetLimiter;
 use Vasoft\Joke\Forum\Auth\PasswordResetService;
-use Vasoft\Joke\Forum\Component\ForumDocumentsComponent;
-use Vasoft\Joke\Forum\Component\ForumDocumentComponent;
-use Vasoft\Joke\Forum\Component\ForumDocumentVersionsComponent;
-use Vasoft\Joke\Forum\Component\ForumAgreementsFormComponent;
-use Vasoft\Joke\Forum\Component\ForumRegisterComponent;
 use Vasoft\Joke\Forum\Component\ForumActivateComponent;
-use Vasoft\Joke\Forum\Component\ForumPasswordResetComponent;
 use Vasoft\Joke\Forum\Component\ForumAgreementsComponent;
+use Vasoft\Joke\Forum\Component\ForumAgreementsFormComponent;
+use Vasoft\Joke\Forum\Component\ForumDocumentComponent;
+use Vasoft\Joke\Forum\Component\ForumDocumentsComponent;
+use Vasoft\Joke\Forum\Component\ForumDocumentVersionsComponent;
+use Vasoft\Joke\Forum\Component\ForumPasswordResetComponent;
 use Vasoft\Joke\Forum\Component\ForumPublicationsComponent;
+use Vasoft\Joke\Forum\Component\ForumRegisterComponent;
 use Vasoft\Joke\Forum\Component\ForumTopicComponent;
 use Vasoft\Joke\Forum\Component\ForumTopicsComponent;
 use Vasoft\Joke\Forum\Component\PagerComponent;
@@ -33,9 +33,9 @@ use Vasoft\Joke\Forum\Legal\AccountLifecycle;
 use Vasoft\Joke\Forum\Legal\AgreementRepository;
 use Vasoft\Joke\Forum\Legal\AgreementService;
 use Vasoft\Joke\Forum\Legal\DeliveryService;
-use Vasoft\Joke\Forum\Legal\MailQueue;
 use Vasoft\Joke\Forum\Legal\DocumentCatalog;
 use Vasoft\Joke\Forum\Legal\LegalRepository;
+use Vasoft\Joke\Forum\Legal\MailQueue;
 use Vasoft\Joke\Forum\Legal\PublicationService;
 use Vasoft\Joke\Forum\Legal\RegistrationService;
 use Vasoft\Joke\Forum\Legal\RetentionService;
@@ -45,6 +45,8 @@ use Vasoft\Joke\Forum\Menu\MenuManager;
 use Vasoft\Joke\Forum\Repository\MessageRepository;
 use Vasoft\Joke\Forum\Repository\SectionRepository;
 use Vasoft\Joke\Forum\Repository\TopicRepository;
+use Vasoft\Joke\Mail\Address;
+use Vasoft\Joke\Mail\NativeTransport;
 use Vasoft\Joke\Provider\AbstractProvider;
 use Vasoft\Joke\Templator\Component\ComponentCollection;
 
@@ -95,7 +97,7 @@ class ForumProvider extends AbstractProvider implements ConfigurableServiceProvi
         );
         $container->registerSingleton(
             RegistrationService::class,
-            static fn(LegalRepository $repo, DocumentCatalog $catalog, AgreementRepository $events, PasswordHasher $hasher, Environment $env, MailQueue $mailQueue) => new RegistrationService($repo, $catalog, $events, $hasher, (int) $env->getOrFail('FORUM_PENDING_HOURS'), $mailQueue),
+            static fn(LegalRepository $repo, DocumentCatalog $catalog, AgreementRepository $events, PasswordHasher $hasher, Environment $env, MailQueue $mailQueue, DeliveryService $delivery) => new RegistrationService($repo, $catalog, $events, $hasher, (int) $env->getOrFail('FORUM_PENDING_HOURS'), $mailQueue, static fn(int $id) => $delivery->sendNext(new NativeTransport(), new Address((string) $env->getOrFail('FORUM_EMAIL_FROM')), $id)),
         );
         $container->registerSingleton(
             DeliveryService::class,

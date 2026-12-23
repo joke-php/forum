@@ -56,16 +56,17 @@ final readonly class DeliveryService
     /**
      * Передаёт очередное письмо почтовому транспорту.
      *
-     * @param TransportInterface $transport почтовый транспорт
-     * @param Address            $from      адрес отправителя
+     * @param TransportInterface $transport          почтовый транспорт
+     * @param Address            $from               адрес отправителя
+     * @param null|int           $registrationUserId идентификатор регистрации для немедленной отправки
      *
      * @return bool true, если письмо передано транспорту
      */
-    public function sendNext(TransportInterface $transport, Address $from): bool
+    public function sendNext(TransportInterface $transport, Address $from, ?int $registrationUserId = null): bool
     {
         return $this->deliver(static function (string $to, string $subject, #[\SensitiveParameter] string $body) use ($transport, $from): void {
             $transport->send(new Email($from, [new Address($to)], $subject, text: $body));
-        });
+        }, $registrationUserId);
     }
 
     /**
@@ -98,13 +99,14 @@ final readonly class DeliveryService
     /**
      * Обрабатывает одно готовое задание; транспорт вызывается вне транзакции.
      *
-     * @param callable(string,string,string):void $send обработчик отправки
+     * @param callable(string,string,string):void $send               обработчик отправки
+     * @param null|int                            $registrationUserId идентификатор регистрации для немедленной отправки
      *
      * @return bool обработано ли задание
      *
      * @throws \RuntimeException ошибка транспорта
      */
-    public function deliver(callable $send): bool
+    public function deliver(callable $send, ?int $registrationUserId = null): bool
     {
         $db = $this->repo->db;
         $db->execute('DELETE FROM mail_queue WHERE expires_at<=UTC_TIMESTAMP(6) ORDER BY expires_at LIMIT 100');
@@ -114,9 +116,10 @@ final readonly class DeliveryService
                     SELECT id,user_id FROM mail_queue
                     WHERE expires_at>UTC_TIMESTAMP(6) AND attempts<:max AND next_try_at<=UTC_TIMESTAMP(6)
                     AND (state='queued' OR (state='sending' AND reserved_until<=UTC_TIMESTAMP(6)))
+                    AND (:registrationUserId IS NULL OR (user_id=:registrationUserIdMatch AND kind='registration'))
                     ORDER BY next_try_at,id LIMIT 1
                 SQL,
-            ['max' => $this->maxAttempts],
+            ['max' => $this->maxAttempts, 'registrationUserId' => $registrationUserId, 'registrationUserIdMatch' => $registrationUserId],
         )->fetch();
         if (!$item) {
             return false;
