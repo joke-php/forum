@@ -44,7 +44,7 @@ class PagerComponent extends BaseComponent
         $pager = [];
         for ($i = 1; $i <= $pageCount; ++$i) {
             $pager[] = [
-                'active' => 1 === $i,
+                'active' => $this->page === $i,
                 'label' => $i,
                 'link' => $this->baseUrl . '?page=' . $i,
             ];
@@ -53,13 +53,6 @@ class PagerComponent extends BaseComponent
         return [
             'pager' => $pager,
             'needPager' => $pageCount > 1,
-            'debug' => print_r([
-                'count' => $this->count,
-                'page' => $this->page,
-                'perPage' => $this->perPage,
-                'baseUrl' => $this->baseUrl,
-                'pageCount' => $pageCount,
-            ], true),
         ];
     }
 }

@@ -109,7 +109,12 @@ readonly class Controller
         }
         $response->builder->setTitle($sectionInfo['name'] ?? 'Форум');
         $context = [
-            'forumTopicsConfig' => ['sectionId' => $sectionId, 'basePath' => $this->request->getPath(), 'isSubsection' => '' !== $sub],
+            'forumTopicsConfig' => [
+                'sectionId' => $sectionId,
+                'basePath' => $this->request->getPath(),
+                'isSubsection' => '' !== $sub,
+                'page' => $this->request->get->getInt('page', 1),
+            ],
             'sectionMenuConfig' => ['id' => 'sections', 'context' => ['manager' => $this->userCan('section.manage')]],
             'userMenuConfig' => ['id' => 'user'],
             'breadcrumbConfig' => ['id' => 'breadcrumb'],
@@ -123,7 +128,6 @@ readonly class Controller
             0, // ttl: без кэша, удобно на время разработки
         );
     }
-
     /**
      * Показывает сообщения видимой темы и формирует навигацию по её разделам.
      *
@@ -176,6 +180,7 @@ readonly class Controller
                 'topicId' => $topicId,
                 'messageCount' => $topicInfo['messages'],
                 'basePath' => $this->request->getPath(),
+                'page' => $this->request->get->getInt('page', 1),
             ],
             'sectionMenuConfig' => ['id' => 'sections', 'context' => ['manager' => $this->userCan('section.manage')]],
             'userMenuConfig' => ['id' => 'user'],
